@@ -13,6 +13,10 @@ class BackupUnavailable(RuntimeError):
     pass
 
 
+class BackupLimit(BackupUnavailable):
+    """Provider rejected a request on a quota or capacity limit."""
+
+
 class RedisBackup:
     def __init__(self, command):
         self.command = command
@@ -53,9 +57,14 @@ async def redis_command(command):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
             async with session.post(url, json=command,
                                     headers={"Authorization": "Bearer " + token}) as response:
+                if response.status in (402, 413, 429, 507):
+                    raise BackupLimit(f"Upstash limit (HTTP {response.status})")
                 if response.status != 200:
                     raise BackupUnavailable("Backup HTTP status " + str(response.status))
                 data = await response.json()
+                error = str(data.get("error", "")).lower() if isinstance(data, dict) else ""
+                if any(word in error for word in ("quota", "limit", "oom", "maxmemory")):
+                    raise BackupLimit("Upstash capacity limit")
                 if not isinstance(data, dict) or data.get("error") or "result" not in data:
                     raise BackupUnavailable("Backup command failed")
                 return data["result"]

@@ -5,6 +5,9 @@ managers. This adapter keeps that API while PostgreSQL is introduced gradually.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+from contextlib import asynccontextmanager
+
 import os
 import re
 from typing import Any
@@ -18,9 +21,22 @@ def is_postgres() -> bool:
     return DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
 
+bound_connection = ContextVar("bound_connection", default=None)
+
+@asynccontextmanager
+async def borrowed(connection):
+    yield connection
+
+def connect_postgres():
+    return _PostgresConnection(DATABASE_URL)
+
+
 def connect(sqlite_path: str):
+    bound = bound_connection.get()
+    if bound is not None:
+        return borrowed(bound)
     if is_postgres():
-        return _PostgresConnection(DATABASE_URL)
+        return connect_postgres()
     return aiosqlite.connect(sqlite_path)
 
 
@@ -100,11 +116,15 @@ class _PostgresConnection:
 
     async def __aexit__(self, exc_type, exc, tb):
         if self.raw is not None:
-            if exc_type:
-                await self.raw.rollback()
-            else:
-                await self.raw.commit()
-            await self.raw.close()
+            try:
+                # Closing an uncommitted connection rolls it back. Preserve
+                # the original failure if its transport has already gone away.
+                from psycopg.pq import TransactionStatus
+                if (exc_type is None and not self.raw.closed and not self.raw.broken
+                        and self.raw.info.transaction_status != TransactionStatus.IDLE):
+                    await self.raw.commit()
+            finally:
+                await self.raw.close()
 
     def execute(self, sql: str, parameters: tuple[Any, ...] | None = None):
         return _Cursor(self, sql, parameters)

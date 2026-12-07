@@ -13,7 +13,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
-from modules import pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands
+from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands
 from modules.scheduler import build_scheduler
 from modules.telegram_sender import notify_admin
 
@@ -251,8 +251,14 @@ async def cmd_removechannel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @admin_only
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
   uptime = str(datetime.now() - BOT_START_TIME).split(".")[0]
-  stats = await storage.get_today_stats()
-  accuracy = await storage.get_accuracy_stats(days=7)
+  try:
+      stats = await storage.get_today_stats()
+      accuracy = await storage.get_accuracy_stats(days=7)
+  except Exception:
+      if not failover.enabled():
+          raise
+      await update.message.reply_text("Статистика сейчас недоступна.\n" + failover.admin_summary())
+      return
 
   next_jobs = []
   if scheduler:
@@ -279,6 +285,8 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
       f"{accuracy_line}\n\n"
       f"<b>Следующие задачи:</b>\n{next_str}"
   )
+  if failover.enabled():
+      text += "\n\n" + failover.admin_summary()
   await update.message.reply_text(text, parse_mode="HTML")
 
 
@@ -915,10 +923,9 @@ async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def main():
   global application, scheduler
 
-  await storage.init_db()
-
   threading.Thread(target=run_flask, daemon=True).start()
   logger.info("Flask dashboard started on :5000")
+  await storage.init_db()
 
   is_render = bool(os.environ.get("RENDER"))
   if not is_render:
@@ -993,6 +1000,13 @@ async def main():
       polling_lock_acquired = False
       polling_renew_task = None
 
+      storage_monitor = None
+      if failover.enabled():
+          async def notify_storage(message):
+              if admin_id:
+                  await application.bot.send_message(chat_id=admin_id, text=message)
+          storage_monitor = asyncio.create_task(failover.monitor(storage.initialize_primary, notify_storage))
+
       if dedup.USE_REDIS:
           # Render can overlap old/new processes during a deploy. Wait for
           # the old process to release the lock instead of causing Telegram's
@@ -1064,6 +1078,8 @@ async def main():
           db_url = db_compat.DATABASE_URL
           if db_compat.is_postgres():
               db_label = "Neon PostgreSQL" if "neon.tech" in db_url.lower() else "PostgreSQL"
+              if failover.enabled():
+                  db_label = "Хранилище (" + failover.MODE_LABELS.get(failover.modes.get("bot_stats"), "проверка") + ")"
               db_status = f"{'🟢' if sqlite_ok else '🔴'} {db_label} — {'подключение и запрос OK' if sqlite_ok else 'ошибка подключения / запроса'}"
           else:
               db_label = "SQLite"
@@ -1175,6 +1191,8 @@ async def main():
           while True:
               await asyncio.sleep(1)
       finally:
+          if storage_monitor:
+              storage_monitor.cancel()
           if polling_renew_task:
               polling_renew_task.cancel()
           if polling_lock_acquired:
