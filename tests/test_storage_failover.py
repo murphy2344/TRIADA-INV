@@ -23,6 +23,9 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
         cls.root = Path(cls.temp.name)
         cls.server = pgserver.get_server(cls.root / "pg")
         cls.redis = redislite.Redis(str(cls.root / "redis.db"), decode_responses=True)
+        # Match the Upstash REST response ("OK" or null). redis-py normally
+        # converts successful SET replies into Python booleans.
+        cls.redis.set_response_callback("SET", lambda reply, **options: reply)
 
     @classmethod
     def tearDownClass(cls):
