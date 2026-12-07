@@ -269,3 +269,91 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
                 limit = False
             await storage.init_db()
             self.assertEqual((await storage.get_portfolio(77))[0]["quantity"], 3)
+
+    async def test_worker_process_restarts_with_postgres_still_down(self):
+        import asyncio
+        import os
+        import sys
+        script = """
+import asyncio
+import os
+import redis
+from modules import failover, storage
+
+async def command(args):
+    return client.execute_command(*args)
+
+async def main():
+    await storage.init_db()
+    if os.environ["STEP"] == "1":
+        await storage.add_to_portfolio(29, "AAA", 1, 3, operation_id="first")
+    else:
+        assert (await storage.get_portfolio(29))[0]["quantity"] == 1
+        await storage.add_to_portfolio(29, "AAA", 1, 3, operation_id="first")
+        await storage.add_to_portfolio(29, "AAA", 1, 3, operation_id="second")
+    os._exit(0)
+
+client = redis.Redis(unix_socket_path=os.environ["TEST_SOCKET"], decode_responses=True)
+failover.redis_command = command
+asyncio.run(main())
+"""
+        for step in ("1", "2"):
+            env = dict(os.environ, DATABASE_URL=self.dsn.split("?")[0] + "?host=" + str(self.root),
+                       TEST_SOCKET=self.redis.socket_file, STEP=step)
+            proc = await asyncio.create_subprocess_exec(sys.executable, "-c", script, env=env,
+                                                      stderr=asyncio.subprocess.PIPE)
+            _, stderr = await proc.communicate()
+            self.assertEqual(proc.returncode, 0, stderr.decode())
+        await storage.init_db()
+        self.assertEqual((await storage.get_portfolio(29))[0]["quantity"], 2)
+
+    async def test_breaking_pipeline_with_database_outage(self):
+        from unittest.mock import AsyncMock
+        from modules import dedup, pipeline
+        item = {"id": "test-item", "title": "Synthetic integration fixture", "source": "fixture"}
+        send = AsyncMock(return_value=(True, None))
+        with self.outage(), patch.object(dedup, "USE_REDIS", True), \
+             patch.object(dedup, "_redis", failover.redis_command), \
+             patch.object(pipeline.news_sources, "fetch_news", return_value=[item]), \
+             patch.object(pipeline.news_sources, "fetch_breaking_news", side_effect=lambda _, pending: pending), \
+             patch.object(pipeline.ai_analyzer, "analyze", return_value={"subject_en": "fixture"}), \
+             patch.object(pipeline, "_get_media", AsyncMock(return_value=None)), \
+             patch.object(pipeline.telegram_sender, "send_photo_text_detailed", send):
+            self.assertEqual(await pipeline.run_breaking(object()), 1)
+            self.assertEqual(await pipeline.run_breaking(object()), 0)
+            send.assert_awaited_once()
+        await storage.init_db()
+        self.assertTrue(await storage.is_published("test-item"))
+        self.assertEqual((await storage.get_today_stats())["posts"], 1)
+
+    async def test_poller_waits_for_redis_and_stops_if_lease_transfers(self):
+        import asyncio
+        from modules import dedup, redis_backup
+        from unittest.mock import Mock
+        clock = Mock(wraps=asyncio)
+        async def fast_sleep(seconds):
+            await asyncio.sleep(0)
+        clock.sleep = fast_sleep
+        commands = []
+        async def command(args):
+            commands.append(args[0])
+            if len(commands) == 1:
+                raise BackupUnavailable("Redis unavailable")
+            return self.redis.execute_command(*args)
+        async def release(name, owner):
+            await command(["EVAL", "if redis.call('GET',KEYS[1]) == ARGV[1] then "
+                           "return redis.call('DEL',KEYS[1]) end", 1, "triada:lock:"+name, owner])
+        async def worker():
+            async with dedup.polling_lease():
+                self.redis.set("triada:lock:telegram_polling", "next-worker")
+                await asyncio.Event().wait()
+        clock.current_task = asyncio.current_task
+        clock.get_running_loop = asyncio.get_running_loop
+        clock.create_task = asyncio.create_task
+        clock.CancelledError = asyncio.CancelledError
+        with patch.object(dedup, "USE_REDIS", True), patch.object(dedup, "asyncio", clock), \
+             patch.object(redis_backup, "redis_command", command), patch.object(dedup, "release_lock", release):
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.create_task(worker()), timeout=3)
+        self.assertEqual(commands[:3], ["SET", "SET", "EVAL"])
+        self.assertEqual(self.redis.get("triada:lock:telegram_polling"), "next-worker")

@@ -456,10 +456,11 @@ async def clear_stale_alerts(cooldown_hours: int = 24):
         for key, value in rows:
             try:
                 ts = datetime.datetime.fromisoformat(value)
-                if ts < cutoff:
-                    await db.execute("DELETE FROM bot_meta WHERE key = ?", (key,))
-            except Exception:
+                expired = ts < cutoff
+            except (TypeError, ValueError):
                 continue
+            if expired:
+                await db.execute("DELETE FROM bot_meta WHERE key = ?", (key,))
         await db.commit()
 
 

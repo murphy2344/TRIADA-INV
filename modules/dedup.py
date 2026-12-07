@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager, suppress
+import uuid
 import asyncio
 import re
 import os
@@ -238,3 +240,69 @@ async def check_redis_connection() -> tuple[bool, str]:
         return False, "таймаут 8с — хост не отвечает"
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
+
+
+@asynccontextmanager
+async def polling_lease():
+    """Only one worker may poll Telegram or schedule publications at a time."""
+    if not USE_REDIS:
+        yield
+        return
+
+    from modules.redis_backup import BackupUnavailable, redis_command
+    owner = uuid.uuid4().hex
+    key = f"{PREFIX}:lock:telegram_polling"
+    ttl = 120
+    busy_since = None
+    delay = 2
+    loop = asyncio.get_running_loop()
+    while True:
+        requested = loop.time()
+        try:
+            acquired = await redis_command(["SET", key, owner, "NX", "EX", ttl])
+        except BackupUnavailable:
+            # Redis may be down while PostgreSQL is healthy. Keep the web
+            # process alive, with polling paused, until ownership is knowable.
+            logger.warning("Polling paused: Redis lease service unavailable")
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+            busy_since = None
+            continue
+        if acquired == "OK":
+            break
+        if busy_since is None:
+            busy_since = requested
+        if loop.time() - busy_since >= 180:
+            raise RuntimeError("Another process owns Telegram polling")
+        await asyncio.sleep(2)
+
+    parent = asyncio.current_task()
+    async def renew():
+        last_ok = requested
+        while True:
+            await asyncio.sleep(10 if loop.time() - last_ok >= 30 else 30)
+            before = loop.time()
+            try:
+                renewed = await redis_command([
+                    "EVAL", "if redis.call('get',KEYS[1]) == ARGV[1] then "
+                    "return redis.call('expire',KEYS[1],ARGV[2]) else return 0 end",
+                    1, key, owner, ttl,
+                ])
+            except BackupUnavailable:
+                if loop.time() < last_ok + ttl - 30:
+                    continue
+                renewed = False
+            if not renewed:
+                logger.error("Polling ownership lost; stopping the Telegram worker")
+                parent.cancel()
+                return
+            last_ok = before
+
+    task = asyncio.create_task(renew())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        await release_lock("telegram_polling", owner)
