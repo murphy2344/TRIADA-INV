@@ -188,14 +188,14 @@ async def apply_changes(pg, table, base, work):
 
 
 async def sync(table):
-    token, phase, rev = await fields(table, "token", "phase", "version")
-    if phase in {"dirty", "recovering"}:
-        fenced.add(table)
     async with db_compat.connect_postgres() as conn:
         pg = conn.raw
         cur = await pg.execute("SELECT version,recovered FROM triada_storage_versions "
                                "WHERE scope=%s FOR UPDATE", (table,))
         version, recovered = await cur.fetchone()
+        token, phase, rev = await fields(table, "token", "phase", "version")
+        if phase in {"dirty", "recovering"}:
+            fenced.add(table)
         if phase == "clean" and rev == version:
             fenced.discard(table)
             return
@@ -203,6 +203,8 @@ async def sync(table):
         if phase == "dirty":
             token = await change(table, token, phase="recovering")
             phase = "recovering"
+        if phase == "recovering":
+            set_mode(table, "recovering")
         if phase == "recovering" and recovered != token:
             actual, base, work = await fields(table, "token", "base", "work")
             if actual != token:
@@ -282,12 +284,20 @@ class RecoveryRequired(BackupUnavailable):
 async def fence_primary_commit(table):
     # The version row is locked until COMMIT. A concurrent recovery waits for
     # the outcome before replacing this marker with a fresh primary image.
-    token, phase = await fields(table, "token", "phase")
-    if phase in {"dirty", "recovering"}:
+    # Rotate even a preparing/full/missing generation. An older sync may
+    # already have committed its snapshot and still be waiting to publish it.
+    script = """
+local phase = redis.call('HGET', KEYS[1], 'phase')
+if phase == 'dirty' or phase == 'recovering' then return 0 end
+redis.call('HSET', KEYS[1], 'phase', 'preparing', 'token', ARGV[1])
+return 1
+"""
+    result = await redis_command(["EVAL", script, 1, key(table), uuid.uuid4().hex])
+    if result == 0:
         fenced.add(table)
         raise RecoveryRequired("Pending offline changes")
-    if phase == "clean":
-        await change(table, token, phase="preparing")
+    if result != 1:
+        raise BackupUnavailable("Unconfirmed primary commit fence")
 
 
 async def primary(table, fn, args, kwargs, write, ident, fingerprint):
@@ -295,6 +305,12 @@ async def primary(table, fn, args, kwargs, write, ident, fingerprint):
         if write:
             await conn.raw.execute("UPDATE triada_storage_versions SET version=%s WHERE scope=%s",
                                    (uuid.uuid4().hex, table))
+        else:
+            # A different worker may have acknowledged an offline write.
+            phase, = await fields(table, "phase")
+            if phase in {"dirty", "recovering"}:
+                fenced.add(table)
+                raise RecoveryRequired("Pending offline changes")
         if ident:
             cur = await conn.raw.execute("INSERT INTO triada_storage_receipts(scope,id,fingerprint) "
                                          "VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id",
@@ -307,14 +323,9 @@ async def primary(table, fn, args, kwargs, write, ident, fingerprint):
                 return
         result = await invoke(fn, conn, args, kwargs)
         if write:
-            if table.startswith("user_"):
-                try:
-                    await fence_primary_commit(table)
-                except (Conflict, RecoveryRequired):
-                    raise
-                except BackupUnavailable:
-                    # PostgreSQL remains writable if Redis itself is unreachable.
-                    set_mode(table, "backup impaired")
+            # Without a durable fence a restart could use an old clean image
+            # and acknowledge the same operation a second time.
+            await fence_primary_commit(table)
             # From here a broken connection has an unknown commit outcome. Never
             # execute the same financial operation in Redis on that evidence.
             try:
@@ -442,7 +453,7 @@ async def start(initialize):
 
 MODE_LABELS = {
     "capacity ok": "в пределах бюджета", "capacity warning": "занято от 80% бюджета",
-    "primary": "основная БД", "reserve": "резерв Redis", "offline": "нет связи",
+    "recovering": "восстановление из Redis", "primary": "основная БД", "reserve": "резерв Redis", "offline": "нет связи",
     "postgres quota": "исчерпана квота Neon", "backup limit": "достигнут лимит резерва",
     "unavailable": "операция недоступна", "backup impaired": "резерв не подтверждён",
     "conflict": "конфликт при восстановлении", "commit unknown": "результат COMMIT неизвестен",
