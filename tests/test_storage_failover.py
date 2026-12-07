@@ -104,13 +104,67 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await storage.get_user_alerts(2)), 1)
 
     async def test_redis_outage_both_unavailable_then_primary_recovered(self):
+        await storage.add_to_portfolio(1, "ABC", 3, 5)
         with patch.object(failover, "redis_command", side_effect=BackupUnavailable("quota")):
-            await storage.add_to_portfolio(1, "ABC", 3, 5)
-            self.assertEqual((await storage.get_portfolio(1))[0]["quantity"], 3)
+            with self.assertRaises(BackupUnavailable):
+                await storage.add_to_portfolio(1, "ABC", 2, 5, operation_id="retry")
             with self.outage(), self.assertRaises(BackupUnavailable):
                 await storage.add_to_portfolio(1, "ABC", 1, 7)
+        with psycopg.connect(self.dsn) as pg:
+            self.assertEqual(pg.execute("SELECT quantity FROM user_portfolios").fetchone()[0], 3)
+            self.assertEqual(pg.execute("SELECT count(*) FROM triada_storage_receipts").fetchone()[0], 0)
+        self.reset_worker()
+        with self.outage():
+            await storage.init_db()
+            await storage.add_to_portfolio(1, "ABC", 2, 5, operation_id="retry")
         await storage.init_db()
-        self.assertEqual((await storage.get_portfolio(1))[0]["quantity"], 3)
+        await storage.add_to_portfolio(1, "ABC", 2, 5, operation_id="retry")
+        self.assertEqual((await storage.get_portfolio(1))[0]["quantity"], 5)
+
+    async def test_second_worker_observes_acknowledged_offline_state(self):
+        with self.outage():
+            await storage.set_meta("item", "offline")
+        # An independently running worker has no local outage/fence flags.
+        self.reset_worker()
+        failover.initialized = True
+        self.assertEqual(await storage.get_meta("item"), "offline")
+        with self.outage():
+            await storage.set_meta("item", "offline again")
+        self.reset_worker()
+        failover.initialized = True
+        await storage.set_meta("item", "online")
+        self.assertEqual(await storage.get_meta("item"), "online")
+        await failover.sync("bot_meta")
+        self.assertEqual(await failover.fields("bot_meta", "phase"), ["clean"])
+
+    async def test_older_refresh_cannot_publish_after_later_commit(self):
+        import asyncio
+        await storage.set_meta("item", "first")
+        paused = asyncio.Event()
+        resume = asyncio.Event()
+        change = failover.change
+
+        async def pause_before_publish(table, token, **values):
+            if values["phase"] == "clean":
+                paused.set()
+                await resume.wait()
+            return await change(table, token, **values)
+
+        with patch.object(failover, "change", pause_before_publish):
+            async with asyncio.timeout(10):
+                async with asyncio.TaskGroup() as group:
+                    task = group.create_task(failover.refresh("bot_meta"))
+                    await paused.wait()
+                    try:
+                        await storage.set_meta("item", "second")
+                    finally:
+                        resume.set()
+                await task
+        with self.outage(), self.assertRaises(BackupUnavailable):
+            await storage.get_meta("item")
+        await storage.init_db()
+        with self.outage():
+            self.assertEqual(await storage.get_meta("item"), "second")
 
     async def test_conflict_retains_offline_image(self):
         await storage.add_to_portfolio(1, "ABC", 3, 5)
