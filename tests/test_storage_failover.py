@@ -210,6 +210,27 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await storage.get_recent_titles(), ["headline"])
         self.assertEqual((await storage.get_accuracy_stats())["correct"], 1)
 
+    async def test_published_news_checkpoint_uses_recent_window(self):
+        with psycopg.connect(self.dsn) as pg:
+            pg.execute(
+                "INSERT INTO published_news(news_id,title,published_at) "
+                "VALUES ('old-item','old',now() - interval '10 days')"
+            )
+        await storage.mark_published("recent-item", "recent", "fixture", "", "test")
+        await failover.refresh("published_news")
+
+        phase, base = await failover.fields("published_news", "phase", "base")
+        image = failover.unpack(base)
+        news_id = image["columns"].index("news_id")
+        backed_up = {row[news_id] for row in image["rows"]}
+        self.assertEqual(phase, "clean")
+        self.assertIn("recent-item", backed_up)
+        self.assertNotIn("old-item", backed_up)
+
+        with self.outage():
+            self.assertTrue(await storage.is_published("recent-item"))
+            self.assertFalse(await storage.is_published("old-item"))
+
     async def test_concurrent_offline_updates_preserve_both_users(self):
         import asyncio
         with self.outage():

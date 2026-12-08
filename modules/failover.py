@@ -124,6 +124,10 @@ async def checkpoint(pg, table):
     predicate = ""
     if table == "news_items":
         predicate = " WHERE last_seen_at >= CURRENT_TIMESTAMP - INTERVAL '4 days'"
+    elif table == "published_news":
+        # The full publication archive grows without bound. Failover only needs
+        # the same recent working set that can reappear in active news feeds.
+        predicate = " WHERE published_at >= CURRENT_TIMESTAMP - INTERVAL '4 days'"
     # Bound rows and bytes before pulling large JSON/text fields across the network.
     cur = await pg.execute(f"SELECT count(*), coalesce(sum(octet_length(row_to_json(t)::text)),0) FROM "
                            f"(SELECT * FROM {table}{predicate} LIMIT %s) t", (MAX_ROWS + 1,))
