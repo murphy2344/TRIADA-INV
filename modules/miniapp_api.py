@@ -101,7 +101,7 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             logger.exception("Mini App market watchlist read failed")
             portfolio, watchlist = [], []
         requested = request.args.get("symbols", "").split(",")
-        symbols = ["^GSPC", "^IXIC", "BTC-USD"]
+        symbols = list(miniapp_market.MARKET_SYMBOLS)
         symbols.extend(str(item.get("ticker") or "") for item in portfolio)
         symbols.extend(watchlist)
         symbols.extend(requested)
@@ -110,6 +110,7 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         except Exception:
             logger.exception("Mini App market quote fetch failed")
             return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        logger.info("Mini App market response quotes=%d", len(data))
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "quotes": data}), 200
 
     @app.get("/api/miniapp/asset/<path:ticker>")
@@ -138,6 +139,7 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         except Exception:
             logger.exception("Mini App recent news read failed")
             return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        logger.info("Mini App news response stories=%d", len(stories))
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories}), 200
 
     @app.get("/api/miniapp/analytics")
@@ -150,6 +152,7 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         except Exception:
             logger.exception("Mini App sector analytics fetch failed")
             return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        logger.info("Mini App analytics response sectors=%d", len(data))
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "sectors": data}), 200
 
     @app.get("/api/miniapp/track-record")

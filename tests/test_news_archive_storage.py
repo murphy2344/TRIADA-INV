@@ -50,6 +50,20 @@ class FakeDatabase:
 
 
 class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recent_news_compares_publication_date_to_iso_text(self):
+        db = FakeDatabase()
+        db.rows = [("news-1", "Fed decision", "Publisher", "https://example.com/1",
+                    "Summary", "2026-12-08T12:00:00+00:00", 2, '{"subject":"Fed"}', "published")]
+        with patch.object(storage.db_compat, "connect", return_value=db):
+            items = await storage.get_recent_news()
+
+        self.assertEqual(items[0]["analysis"], {"subject": "Fed"})
+        sql, params = db.statements[0]
+        self.assertIn("published_at >= ?", sql)
+        self.assertIn("first_seen_at >= ?", sql)
+        self.assertEqual(params[0], params[1].isoformat())
+        self.assertEqual(params[1].tzinfo, timezone.utc)
+
     async def test_archive_news_items_upserts_only_valid_records(self):
         db = FakeDatabase()
         with patch.object(storage.db_compat, "connect", return_value=db):

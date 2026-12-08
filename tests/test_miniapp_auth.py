@@ -230,6 +230,7 @@ class MiniAppAuthTests(unittest.TestCase):
 
         async def quotes(symbols, period):
             self.assertEqual(period, "1mo")
+            self.assertEqual(symbols[:3], ["SPY", "QQQ", "BTC-USD"])
             self.assertIn("AAPL", symbols)
             self.assertIn("NVDA", symbols)
             return [{"symbol": "AAPL", "price": 200.0, "change_pct": 1.0, "history": [198, 200]}]
@@ -247,6 +248,20 @@ class MiniAppAuthTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["quotes"][0]["price"], 200.0)
+
+    def test_market_fallback_returns_a_quote_without_inventing_history(self):
+        from modules import miniapp_market
+
+        with (
+            patch.object(miniapp_market, "_CACHE", {}),
+            patch.object(miniapp_market.charting, "get_sparkline_data", return_value=None),
+            patch.object(miniapp_market.charting, "_fetch_finnhub_quote", return_value=(600.0, 0.75)),
+        ):
+            result = miniapp_market.quote("SPY", "5d")
+            self.assertEqual(result["price"], 600.0)
+            self.assertEqual(result["day_change_pct"], 0.75)
+            self.assertIsNone(result["change_pct"])
+            self.assertEqual(result["history"], [])
 
     def test_news_and_track_record_use_persisted_storage(self):
         async def news(**_kwargs):
