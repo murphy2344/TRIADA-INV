@@ -13,7 +13,6 @@ import {
   Home,
   LineChart,
   Newspaper,
-  Search,
   ShieldCheck,
   Sparkles,
   Target,
@@ -24,6 +23,7 @@ import {
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
+import { MarketDirectory } from "./MarketDirectory";
 import {
   createSession,
   createAlert,
@@ -35,6 +35,7 @@ import {
   getPersonalOverview,
   getTrackRecord,
   runResearch,
+  updateWatchlist,
   type AssetDetail,
   type LiveQuote,
   type NewsStory,
@@ -218,19 +219,18 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
 
       <section>
         <SectionHeader title="Global News Radar" action={<button className="text-action" onClick={() => open("news")}>Все новости</button>} />
-        {leadStory ? <div className="news-card" onClick={() => open("news")} role="button" tabIndex={0}><div className="news-meta"><span className="impact impact--high">{String(leadStory.analysis?.impact_level ?? "НОВОСТЬ").toUpperCase()}</span><span>{leadStory.published_at ? new Date(leadStory.published_at).toLocaleString("ru-RU") : "сейчас"}</span></div><h3>{String(leadStory.analysis?.subject ?? leadStory.title)}</h3><p>{String(leadStory.analysis?.summary ?? leadStory.summary ?? "")}</p><div className="ticker-row"><span className="source">{leadStory.source} · {leadStory.source_count} ист.</span></div></div> : <div className="empty-state">Свежие подтверждённые новости пока не получены.</div>}
+        {leadStory ? <div className="news-card" onClick={() => open("news")} role="button" tabIndex={0}><div className="news-meta"><span className="impact impact--high">{String(leadStory.analysis?.impact_level ?? "НОВОСТЬ").toUpperCase()}</span><span>{leadStory.published_at ? new Date(leadStory.published_at).toLocaleString("ru-RU") : "сейчас"}</span></div><h3>{leadStory.title}</h3><p>{leadStory.summary}</p><div className="ticker-row"><span className="source">{leadStory.source} · {leadStory.source_count} ист.</span></div></div> : <div className="empty-state">Свежие подтверждённые новости пока не получены.</div>}
       </section>
     </>
   );
 }
 
-function MarketsScreen({ asset, ticker, period, loading, onSearch, onPeriod, openAlerts }: { asset: AssetDetail | null; ticker: string; period: string; loading: boolean; onSearch: (ticker: string) => void; onPeriod: (period: string) => void; openAlerts: () => void }) {
-  const [query, setQuery] = useState(ticker);
+function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openAlerts }: { asset: AssetDetail | null; ticker: string; period: string; loading: boolean; onBack: () => void; onPeriod: (period: string) => void; openAlerts: () => void }) {
   const [tab, setTab] = useState("overview");
   const periods = [["1Д", "1d"], ["1Н", "5d"], ["1М", "1mo"], ["3М", "3mo"], ["1Г", "1y"], ["5Л", "5y"]];
   return (
     <>
-      <form className="search-box" onSubmit={event => { event.preventDefault(); onSearch(query); }}><Search size={18} /><input aria-label="Поиск актива" placeholder="Тикер, компания или актив" value={query} onChange={event => setQuery(event.target.value)} /><button type="submit">Найти</button></form>
+      <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
         <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker[0]}</span><div><h1>{asset?.name ?? ticker}</h1><p>{ticker} · {asset?.exchange || "рынок"} · {asset?.currency || "USD"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
@@ -258,7 +258,7 @@ function NewsScreen({ stories, overview }: { stories: NewsStory[]; overview: Per
     const assets = Array.isArray(story.analysis?.affected_assets) ? story.analysis?.affected_assets as string[] : [];
     return assets.some(ticker => owned.has(ticker));
   });
-  return <><div className="filter-row">{[["all","Все"],["markets","Рынки"],["watchlist","Watchlist"],["portfolio","Портфель"]].map(([id,label]) => <button className={filter === id ? "active" : ""} onClick={() => setFilter(id)} key={id}>{label}</button>)}</div><div className="event-timeline">{visible.length ? visible.map((story) => { const analysis = story.analysis ?? {}; const assets = Array.isArray(analysis.affected_assets) ? analysis.affected_assets as string[] : []; const impact = String(analysis.impact_level ?? "новость"); return <article className="event-card" key={story.id}><div className="timeline-dot" /><div className="news-meta"><span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>{impact.toUpperCase()}</span><span>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "время не указано"}</span></div><h2>{String(analysis.subject ?? story.title)}</h2><p>{String(analysis.summary ?? story.summary ?? "")}</p><div className="ticker-row">{assets.slice(0, 5).map(t => <span key={t}>{t}</span>)}<span className="source">{story.source} · {story.source_count} ист.</span></div>{story.url && <button className="event-more" onClick={() => window.open(story.url, "_blank", "noopener,noreferrer")}>Открыть источник <ChevronRight size={16} /></button>}</article>; }) : <div className="empty-state">В этой категории свежих новостей нет.</div>}</div></>;
+  return <><div className="filter-row">{[["all","Все"],["markets","Рынки"],["watchlist","Watchlist"],["portfolio","Портфель"]].map(([id,label]) => <button className={filter === id ? "active" : ""} onClick={() => setFilter(id)} key={id}>{label}</button>)}</div><div className="event-timeline">{visible.length ? visible.map((story) => { const analysis = story.analysis ?? {}; const assets = Array.isArray(analysis.affected_assets) ? analysis.affected_assets as string[] : []; const impact = String(analysis.impact_level ?? "новость"); return <article className="event-card" key={story.id}><div className="timeline-dot" /><div className="news-meta"><span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>{impact.toUpperCase()}</span><span>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "время не указано"}</span></div><h2>{story.title}</h2><p>{story.summary}</p><div className="ticker-row">{assets.slice(0, 5).map(t => <span key={t}>{t}</span>)}<span className="source">{story.source} · {story.source_count} ист.</span></div>{story.url && <button className="event-more" onClick={() => window.open(story.url, "_blank", "noopener,noreferrer")}>Открыть источник <ChevronRight size={16} /></button>}</article>; }) : <div className="empty-state">В этой категории свежих новостей нет.</div>}</div></>;
 }
 
 function PortfolioScreen({ overview, liveQuotes }: { overview: PersonalOverview | null; liveQuotes: LiveQuote[] }) {
@@ -284,11 +284,11 @@ function AiScreen({ open, initData, preview }: { open: (screen: Screen) => void;
   return <><section className="ai-hero"><div className="ai-mark"><Sparkles size={26} /></div><span className="eyebrow">TRIADA AI COUNCIL</span><h1>Исследуйте рынок глубже</h1><p>Фактические котировки, технические сигналы и риски по вашему портфелю и watchlist.</p></section><div className="agent-grid">{agents.map(({name,role,icon:Icon,cls}) => <div className="agent-card" key={name}><span className={`agent-icon ${cls}`}><Icon size={20} /></span><b>{name}</b><small>{role}</small></div>)}</div><section className="research-box"><textarea aria-label="Запрос к AI Lab" placeholder="Например: разберите риски моего портфеля…" value={query} onChange={event => setQuery(event.target.value)} /><button onClick={submit} disabled={loading || !query.trim() || preview}><Bot size={18} /> {loading ? "Анализируем…" : "Начать исследование"}</button></section>{error && <div className="empty-state">{error}</div>}{ideas.length > 0 && <section className="panel recent-research"><SectionHeader title="Результат" />{ideas.map((idea, index) => <div className="research-row" key={`${String(idea.ticker)}-${index}`}><span className="research-icon"><Activity size={18}/></span><span><b>{String(idea.ticker)} · {String(idea.action)}</b><small>{String(idea.reason)} · RSI {Number(idea.rsi ?? 0).toFixed(1)}</small></span><Change tone={Number(idea.score ?? 0) >= 0 ? "positive" : "negative"}>{Number(idea.score ?? 0) > 0 ? "+" : ""}{String(idea.score)}</Change></div>)}</section>}<section className="panel recent-research"><SectionHeader title="История" /><button className="research-row" onClick={() => open("history")}><span className="research-icon"><Target size={18}/></span><span><b>Track Record рекомендаций</b><small>Реальные сохранённые результаты</small></span><ChevronRight size={17}/></button></section></>;
 }
 
-function AnalyticsScreen({ sectors, loading }: { sectors: SectorPerformance[]; loading: boolean }) {
+function AnalyticsScreen({ sectors, loading, onSelect }: { sectors: SectorPerformance[]; loading: boolean; onSelect: (ticker: string) => void }) {
   const [range, setRange] = useState<"day" | "week">("day");
   const values = sectors.map(item => range === "day" ? item.change_pct : item.week_change_pct).filter((value): value is number => value != null);
   const positive = values.filter(value => value > 0).length;
-  return <><div className="filter-row"><button className={range === "day" ? "active" : ""} onClick={() => setRange("day")}>День</button><button className={range === "week" ? "active" : ""} onClick={() => setRange("week")}>Неделя</button></div><section className="panel"><span className="eyebrow">SECTOR HEATMAP</span>{loading ? <div className="empty-state">Загружаем отраслевые ETF…</div> : <div className="heatmap">{sectors.map(s => { const value = range === "day" ? s.change_pct : s.week_change_pct; const cls = value == null ? "mild" : value > 1 ? "hot" : value > 0 ? "up" : value < -1 ? "cold" : "down"; return <div className={`heat heat--${cls}`} key={s.symbol}><b>{s.name}</b><span>{fmtChange(value)}</span></div>; })}</div>}<div className="data-footnote"><Clock3 size={12}/> Реальные изменения sector ETF</div></section><div className="metric-grid">{[["Рост", values.length ? `${positive}/${values.length}` : "—"],["Среднее", values.length ? fmtChange(values.reduce((a,b)=>a+b,0)/values.length) : "—"],["Лидер", sectors[0]?.symbol ?? "—"],["Режим", values.length && positive > values.length / 2 ? "Risk-on" : values.length ? "Risk-off" : "—"]].map(([l,v])=><div className="metric" key={l}><small>{l}</small><strong>{v}</strong></div>)}</div></>;
+  return <><div className="filter-row"><button className={range === "day" ? "active" : ""} onClick={() => setRange("day")}>День</button><button className={range === "week" ? "active" : ""} onClick={() => setRange("week")}>Неделя</button></div><section className="panel"><span className="eyebrow">ТЕПЛОВАЯ КАРТА СЕКТОРОВ</span>{loading ? <div className="empty-state">Загружаем отраслевые ETF…</div> : <div className="heatmap">{sectors.map(s => { const value = range === "day" ? s.change_pct : s.week_change_pct; const cls = value == null ? "mild" : value > 1 ? "hot" : value > 0 ? "up" : value < -1 ? "cold" : "down"; return <button className={`heat heat--${cls}`} key={s.symbol} onClick={() => onSelect(s.symbol)}><b>{s.name}</b><span>{fmtChange(value)}</span></button>; })}</div>}<div className="data-footnote"><Clock3 size={12}/> Цвет показывает изменение цены отраслевого ETF</div></section><div className="metric-grid">{[["Рост", values.length ? `${positive}/${values.length}` : "—"],["Среднее", values.length ? fmtChange(values.reduce((a,b)=>a+b,0)/values.length) : "—"],["Лидер", sectors[0]?.symbol ?? "—"],["Режим", values.length && positive > values.length / 2 ? "Risk-on" : values.length ? "Risk-off" : "—"]].map(([l,v])=><div className="metric" key={l}><small>{l}</small><strong>{v}</strong></div>)}</div></>;
 }
 
 function AlertsScreen({ overview, initData, preview, onAlerts }: { overview: PersonalOverview | null; initData: string; preview: boolean; onAlerts: (alerts: PersonalOverview["alerts"]) => void }) {
@@ -334,6 +334,8 @@ function App() {
   const [sectors, setSectors] = useState<SectorPerformance[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [selectedTicker, setSelectedTicker] = useState("AAPL");
+  const [marketDetail, setMarketDetail] = useState(false);
+  const [previewFavorites, setPreviewFavorites] = useState<string[]>([]);
   const [assetPeriod, setAssetPeriod] = useState("1mo");
   const [asset, setAsset] = useState<AssetDetail | null>(null);
   const [assetLoading, setAssetLoading] = useState(false);
@@ -380,7 +382,7 @@ function App() {
   }, [authStatus, initData, newsRevision, preview]);
 
   useEffect(() => {
-    if (preview || authStatus !== "ready" || screen !== "markets") return;
+    if (preview || authStatus !== "ready" || screen !== "markets" || !marketDetail) return;
     const controller = new AbortController();
     setAssetLoading(true);
     getAsset(initData, selectedTicker, assetPeriod, controller.signal)
@@ -388,7 +390,7 @@ function App() {
       .catch(() => { if (!controller.signal.aborted) setAsset(null); })
       .finally(() => { if (!controller.signal.aborted) setAssetLoading(false); });
     return () => controller.abort();
-  }, [assetPeriod, authStatus, initData, preview, screen, selectedTicker]);
+  }, [assetPeriod, authStatus, initData, marketDetail, preview, screen, selectedTicker]);
 
   useEffect(() => {
     if (preview || authStatus !== "ready" || screen !== "analytics" || sectors.length) return;
@@ -407,8 +409,27 @@ function App() {
   if (authStatus === "loading") return <LoadingScreen />;
   if (authStatus === "failed") return <LockedScreen invalid />;
 
-  const open = (next: Screen) => setScreen(next);
-  const selectAsset = (ticker: string) => { setSelectedTicker(ticker); setScreen("markets"); };
+  const open = (next: Screen) => {
+    if (next === "markets") setMarketDetail(false);
+    setScreen(next);
+  };
+  const selectAsset = (ticker: string) => {
+    setAsset(null);
+    setSelectedTicker(ticker);
+    setMarketDetail(true);
+    setScreen("markets");
+    window.scrollTo(0, 0);
+  };
+  const changeFavorite = async (ticker: string, saved: boolean) => {
+    const update = (symbols: string[], symbol: string) =>
+      saved ? Array.from(new Set([...symbols, symbol])) : symbols.filter(item => item !== symbol);
+    if (preview) {
+      setPreviewFavorites(symbols => update(symbols, ticker));
+      return;
+    }
+    const result = await updateWatchlist(initData, ticker, saved);
+    setOverview(current => current ? { ...current, watchlist: update(current.watchlist, result.ticker) } : current);
+  };
   const primary = nav.some(item => item.id === screen) ? screen as PrimaryScreen : null;
   const name = sessionUser?.first_name;
   const previewAsset: AssetDetail | null = preview ? { symbol: "AAPL", name: "Apple", price: 284.31, change_pct: 1.18, history: [271,274,272,278,281,284.31], exchange: "NASDAQ", currency: "USD", market_cap: 4.23e12, trailing_pe: 38.6, forward_pe: 32.1, fifty_two_week_low: 164, fifty_two_week_high: 288, volume: 48200000, sector: "Technology", industry: "Consumer Electronics", beta: 1.2, recommendation: "buy", target_mean_price: 292 } : null;
@@ -424,14 +445,24 @@ function App() {
       </header>
       <main className="content">
         {screen === "home" && <HomeScreen open={open} overview={overview} liveQuotes={liveQuotes} stories={stories} preview={preview} selectAsset={selectAsset}/>}
-        {screen === "markets" && <MarketsScreen asset={asset ?? previewAsset} ticker={selectedTicker} period={assetPeriod} loading={assetLoading} onSearch={selectAsset} onPeriod={setAssetPeriod} openAlerts={() => open("alerts")}/>}
+        {screen === "markets" && <>
+          <div hidden={marketDetail}>
+            <MarketDirectory initData={initData} preview={preview} active={!marketDetail}
+              saved={preview ? previewFavorites : overview?.watchlist ?? []} canSave={preview || overview != null}
+              onFavorite={changeFavorite} onSelect={selectAsset} onAnalytics={() => open("analytics")}/>
+          </div>
+          {marketDetail && <MarketsScreen key={selectedTicker}
+            asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : null)} ticker={selectedTicker}
+            period={assetPeriod} loading={assetLoading} onBack={() => setMarketDetail(false)}
+            onPeriod={setAssetPeriod} openAlerts={() => open("alerts")}/>}
+        </>}
         {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={overview}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => setNewsRevision(value => value + 1)}>Повторить</button>
           </>}</div>)}
         {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} liveQuotes={liveQuotes}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
-        {screen === "analytics" && <AnalyticsScreen sectors={sectors} loading={analyticsLoading}/>}
+        {screen === "analytics" && <AnalyticsScreen sectors={sectors} loading={analyticsLoading} onSelect={selectAsset}/>}
         {screen === "alerts" && <AlertsScreen overview={overview} initData={initData} preview={preview} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={trackRecord}/>}
       </main>

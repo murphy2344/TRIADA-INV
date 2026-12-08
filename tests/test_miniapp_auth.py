@@ -263,6 +263,24 @@ class MiniAppAuthTests(unittest.TestCase):
             self.assertIsNone(result["change_pct"])
             self.assertEqual(result["history"], [])
 
+    def test_watchlist_update_uses_signed_user(self):
+        from unittest.mock import AsyncMock
+
+        with (
+            patch("modules.miniapp_auth.time.time", return_value=NOW),
+            patch("modules.miniapp_api.storage.add_to_watchlist", new_callable=AsyncMock) as add,
+            patch("modules.miniapp_api.storage.remove_from_watchlist", new_callable=AsyncMock) as remove,
+        ):
+            client = self.app().test_client()
+            body = {"ticker": "aapl", "saved": True, "user_id": 99}
+            self.assertEqual(client.post("/api/miniapp/watchlist", json=body).status_code, 401)
+            headers = {"X-Telegram-Init-Data": signed_init_data()}
+            self.assertEqual(client.post("/api/miniapp/watchlist", json=body, headers=headers).status_code, 200)
+            body["saved"] = False
+            self.assertEqual(client.post("/api/miniapp/watchlist", json=body, headers=headers).status_code, 200)
+            add.assert_awaited_once_with(42, "AAPL")
+            remove.assert_awaited_once_with(42, "AAPL")
+
     def test_news_and_track_record_use_persisted_storage(self):
         async def news(**_kwargs):
             return [{"id": "n1", "title": "Saved news", "analysis": {"impact_level": "high"}}]

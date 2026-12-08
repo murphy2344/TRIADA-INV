@@ -95,16 +95,19 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             user = _verified_user(bot_token)
         except MiniAppAuthError as exc:
             return _auth_error(exc)
-        try:
-            portfolio, watchlist = asyncio.run(_load_market_symbols(user["id"]))
-        except Exception:
-            logger.exception("Mini App market watchlist read failed")
-            portfolio, watchlist = [], []
-        requested = request.args.get("symbols", "").split(",")
-        symbols = list(miniapp_market.MARKET_SYMBOLS)
-        symbols.extend(str(item.get("ticker") or "") for item in portfolio)
-        symbols.extend(watchlist)
-        symbols.extend(requested)
+        requested = request.args.get("symbols", "")[:200].split(",")
+        if request.args.get("view") == "catalog":
+            symbols = requested
+        else:
+            try:
+                portfolio, watchlist = asyncio.run(_load_market_symbols(user["id"]))
+            except Exception:
+                logger.exception("Mini App market watchlist read failed")
+                portfolio, watchlist = [], []
+            symbols = list(miniapp_market.MARKET_SYMBOLS)
+            symbols.extend(str(item.get("ticker") or "") for item in portfolio)
+            symbols.extend(watchlist)
+            symbols.extend(requested)
         try:
             data = asyncio.run(miniapp_market.quotes(symbols, request.args.get("period", "5d")))
         except Exception:
@@ -128,6 +131,27 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         if not data:
             return jsonify({"ok": False, "error": "quote_unavailable"}), 404
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "asset": data}), 200
+
+    @app.post("/api/miniapp/watchlist")
+    def miniapp_watchlist():
+        try:
+            user = _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or type(payload.get("saved")) is not bool:
+            return jsonify({"ok": False, "error": "invalid_watchlist_action"}), 400
+        try:
+            ticker = miniapp_market.normalize_ticker(payload.get("ticker", ""))
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_ticker"}), 400
+        try:
+            action = storage.add_to_watchlist if payload["saved"] else storage.remove_from_watchlist
+            asyncio.run(action(user["id"], ticker))
+        except Exception:
+            logger.exception("Mini App watchlist update failed")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "ticker": ticker, "saved": payload["saved"]}), 200
 
     @app.get("/api/miniapp/news")
     def miniapp_news():

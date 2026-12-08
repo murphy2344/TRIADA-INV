@@ -157,10 +157,17 @@ export async function getPersonalOverview(
   return payload;
 }
 
-export async function getMarket(initData: string, symbols: string[] = [], period = "5d", signal?: AbortSignal) {
+export async function getMarket(initData: string, symbols: string[] = [], period = "5d", signal?: AbortSignal, view?: "catalog") {
   const params = new URLSearchParams({ period });
   if (symbols.length) params.set("symbols", symbols.join(","));
+  if (view) params.set("view", view);
   return apiRequest<{ ok: true; as_of: string; quotes: LiveQuote[] }>(`/api/miniapp/market?${params}`, initData, { signal });
+}
+
+export function updateWatchlist(initData: string, ticker: string, saved: boolean) {
+  return apiRequest<{ ok: true; ticker: string; saved: boolean }>("/api/miniapp/watchlist", initData, {
+    method: "POST", body: JSON.stringify({ ticker, saved }),
+  });
 }
 
 export async function getAsset(initData: string, ticker: string, period = "1mo", signal?: AbortSignal) {
