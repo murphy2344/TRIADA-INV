@@ -16,6 +16,8 @@ pnpm install --ignore-workspace
 
 Vite development mode enables the clearly labelled interface preview. A production build opened outside Telegram remains locked unless `?preview=1` is deliberately supplied.
 
+For a separate static-site deployment, set `VITE_API_BASE` to the HTTPS origin of the TRIADA-INV Python service. The backend must set `MINIAPP_ORIGIN` to the exact static-site origin; wildcard CORS is intentionally unsupported.
+
 ## Safety state
 
 - All visible market and portfolio figures are interface demo data and carry a persistent demo banner.

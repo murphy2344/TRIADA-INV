@@ -41,6 +41,15 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         if request.path.startswith("/api/miniapp/"):
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
+            allowed_origin = os.getenv("MINIAPP_ORIGIN", "").strip().rstrip("/")
+            request_origin = request.headers.get("Origin", "").strip().rstrip("/")
+            if allowed_origin and request_origin == allowed_origin:
+                response.headers["Access-Control-Allow-Origin"] = allowed_origin
+                response.headers["Access-Control-Allow-Headers"] = (
+                    "X-Telegram-Init-Data, Content-Type"
+                )
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+                response.headers.add("Vary", "Origin")
         return response
 
     @app.post("/api/miniapp/session")

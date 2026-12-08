@@ -13,6 +13,12 @@ interface SessionResponse {
   error?: string;
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 export interface PortfolioPosition {
   ticker: string;
   quantity: number;
@@ -40,7 +46,7 @@ export async function createSession(
   initData: string,
   signal?: AbortSignal,
 ): Promise<SessionUser> {
-  const response = await fetch("/api/miniapp/session", {
+  const response = await fetch(apiUrl("/api/miniapp/session"), {
     method: "POST",
     headers: { "X-Telegram-Init-Data": initData },
     credentials: "same-origin",
@@ -57,7 +63,7 @@ export async function getPersonalOverview(
   initData: string,
   signal?: AbortSignal,
 ): Promise<PersonalOverview> {
-  const response = await fetch("/api/miniapp/overview", {
+  const response = await fetch(apiUrl("/api/miniapp/overview"), {
     headers: { "X-Telegram-Init-Data": initData },
     credentials: "same-origin",
     signal,

@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import os
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -108,6 +109,28 @@ class MiniAppAuthTests(unittest.TestCase):
         self.assertEqual(
             response.get_json(), {"ok": False, "error": "server_not_configured"}
         )
+
+    def test_cors_allows_only_configured_miniapp_origin(self):
+        allowed = "https://triada-inv-miniapp.onrender.com"
+        with patch.dict(os.environ, {"MINIAPP_ORIGIN": allowed}):
+            client = self.app().test_client()
+            accepted = client.options(
+                "/api/miniapp/session",
+                headers={
+                    "Origin": allowed,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "X-Telegram-Init-Data",
+                },
+            )
+            rejected = client.options(
+                "/api/miniapp/session",
+                headers={"Origin": "https://attacker.example"},
+            )
+
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.headers["Access-Control-Allow-Origin"], allowed)
+        self.assertIn("X-Telegram-Init-Data", accepted.headers["Access-Control-Allow-Headers"])
+        self.assertNotIn("Access-Control-Allow-Origin", rejected.headers)
 
     def test_overview_reads_only_authenticated_users_data(self):
         calls = []
