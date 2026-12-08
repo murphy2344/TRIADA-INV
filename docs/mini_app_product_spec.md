@@ -1,0 +1,143 @@
+# TRIADA-INV Telegram Mini App — product contract
+
+Status: foundation specification. This document consolidates the product decisions already recorded in the project documentation and prior TRIADA discussions. It does not claim that every surface below is deployed.
+
+## Product role
+
+TRIADA-INV is a financial-intelligence terminal opened inside Telegram. The bot remains the command, notification and quick-answer surface. The Mini App is the visual workspace for charts, research, comparisons, portfolios and history. It is not a separate consumer website or downloadable application.
+
+North star: Bloomberg-inspired analytical depth with Apple-inspired interaction clarity. This does not imply Bloomberg-equivalent data rights, latency, coverage or institutional accuracy.
+
+## Navigation and surfaces
+
+The mobile primary navigation contains five destinations:
+
+1. Home
+2. Markets
+3. News
+4. Portfolio
+5. AI Lab
+
+Secondary destinations remain directly reachable from contextual cards, the header and Telegram launch parameters:
+
+- Market Analytics
+- Alerts
+- History / Track Record
+- Settings / Profile
+
+Telegram posts and bot commands may deep-link to an asset, chart, news event or track-record item through a validated start/launch parameter.
+
+## Screen contract
+
+### Home / Market Overview
+
+- global indices and major assets;
+- commodities and crypto where verified data is available;
+- market-performance chart with 1D, 1W, 1M, 3M, 1Y and ALL periods;
+- market pulse and key events;
+- Athena market intelligence with sentiment, risk and confidence;
+- personal watchlist;
+- Global News Radar;
+- entry points to Market Analytics and Alerts.
+
+### Markets / Asset Terminal
+
+- search by canonical ticker or asset identity;
+- price, currency, venue, source, timestamp and freshness state;
+- interactive price history and useful technical indicators;
+- fundamentals, peers and analyst estimates when licensed/public data allows;
+- catalysts, risks and invalidation conditions;
+- add/remove watchlist and alert actions;
+- no invented chart points, prices or percentages.
+
+### News Intelligence
+
+- event-centric feed rather than a list of duplicated articles;
+- source attribution and publication timestamps;
+- affected assets, impact level and mechanism;
+- catalysts, confirmed facts, inference and uncertainty separated;
+- event timeline and impact map;
+- filters for source, asset, category and personal relevance;
+- user-selected sources and priority delivery remain part of personalization.
+
+### Portfolio
+
+- positions, allocation, P&L, exposure and risk;
+- relevant events and news for owned assets;
+- performance and risk views with clearly defined methodology;
+- private per-user data with strict ownership checks;
+- no broker execution unless separately approved after legal and security review.
+
+### AI Research / AI Lab
+
+- Apollo: structured primary research and evidence-based scenarios;
+- Athena: independent criticism, missing-evidence checks, alternatives and risk review;
+- Hermes: orchestration/final synthesis and personalization only after its contract is formally implemented;
+- every role has bounded inputs/outputs, evidence and traceable uncertainty;
+- research history and scenario comparison.
+
+### Market Analytics
+
+- sector performance and heatmap;
+- macro context, breadth, sentiment and market regime;
+- useful data only: no decorative charts;
+- source and freshness are visible for material metrics.
+
+### Alerts
+
+- price levels, event rules and schedules;
+- explanation of why an alert fired;
+- delivery and active/paused state management;
+- Telegram remains the notification channel.
+
+### History / Track Record
+
+- immutable original recommendation context;
+- direction, horizon, confidence, entry/exit source and timestamps;
+- open, resolved, expired and unavailable-data states;
+- benchmark, outcome and statistics with published methodology;
+- missing price data is never counted as success or failure;
+- no cherry-picking or retroactive editing of the original thesis.
+
+## Visual system
+
+- base background `#08090B`;
+- graphite surfaces `#14161A`;
+- primary text `#F4F5F7`;
+- secondary text `#9299A5`;
+- positive `#30D158` and negative `#FF453A` only for semantic market movement;
+- geometric monochrome triangle identity;
+- large rounded blocks, thin dividers, generous spacing and restrained motion;
+- mobile-first cards inspired by the clarity of Telegram Wallet, without copying its screens;
+- numeric data uses aligned/monospaced presentation;
+- green/red are never the only status indicator.
+
+## Security and data contract
+
+- Telegram WebApp `initData` is validated server-side before a user is trusted;
+- user ID is derived only from validated init data, never from a client-supplied request field;
+- portfolio, watchlist, alert and research access is scoped to the validated user;
+- provider secrets never reach the frontend;
+- API requests and responses use typed schemas;
+- missing, stale, delayed, zero and provider-error states remain distinct;
+- all quotes expose source and freshness; delayed data is labelled honestly;
+- queues, payloads, concurrency and retries remain bounded;
+- frontend and API contract tests are required before merge.
+
+## Delivery order
+
+1. Mobile-first design system and navigation shell.
+2. Server-side Telegram authentication and typed API boundary.
+3. Read-only Home and personal overview using verified backend data.
+4. Asset Terminal and News Intelligence.
+5. Portfolio, watchlist and alerts with strict ownership checks.
+6. AI Lab and Track Record using existing recommendation evidence.
+7. Market Analytics, deeper comparison and desktop adaptation.
+
+The production bot must remain operational throughout this work. New UI surfaces degrade to explicit unavailable states when providers fail; they never fabricate financial data.
+
+### Implemented foundation status
+
+- Telegram HMAC/freshness validation and `/api/miniapp/session` are implemented.
+- `/api/miniapp/overview` exposes bounded read-only portfolio, watchlist and active-alert data for the authenticated Telegram user only.
+- Market quotes, news, AI research and performance views remain demo-only until their verified API contracts are implemented.

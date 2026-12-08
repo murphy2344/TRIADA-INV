@@ -14,6 +14,7 @@ from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandle
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
 from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands
+from modules.miniapp_api import register_miniapp_routes
 from modules.scheduler import build_scheduler
 from modules.telegram_sender import notify_admin
 
@@ -34,6 +35,7 @@ scheduler = None
 
 # ─── Flask dashboard ──────────────────────────────────────────────────────────
 flask_app = Flask(__name__)
+register_miniapp_routes(flask_app, lambda: BOT_TOKEN)
 
 DASHBOARD_HTML = """
 <!DOCTYPE html><html><head><title>TRIADA INVESTING Bot</title>
