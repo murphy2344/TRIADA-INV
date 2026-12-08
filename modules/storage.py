@@ -394,6 +394,35 @@ async def get_track_record_by_category(days: int = 7) -> list[dict]:
     return result
 
 
+@failover.operation("recommendations", write=False)
+async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[dict]:
+    """Return a bounded, newest-first Track Record feed for the Mini App."""
+    safe_days = max(1, min(int(days), 365))
+    safe_limit = max(1, min(int(limit), 200))
+    async with db_compat.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT id, ticker, subject, recommendation, price_at_post, price_after, "
+            "pnl_percent, max_drawdown_percent, checked, correct, confidence, "
+            "source, horizon_hours, posted_at, category "
+            "FROM recommendations WHERE posted_at >= datetime('now', ? || ' days') "
+            "ORDER BY posted_at DESC LIMIT ?",
+            (f"-{safe_days}", safe_limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [
+        {
+            "id": row[0], "ticker": row[1] or "", "subject": row[2] or "",
+            "recommendation": row[3] or "neutral", "price_at_post": row[4],
+            "price_after": row[5], "pnl_percent": row[6],
+            "max_drawdown_percent": row[7], "checked": bool(row[8]),
+            "correct": bool(row[9]) if row[8] else None, "confidence": row[10],
+            "source": row[11] or "", "horizon_hours": row[12],
+            "posted_at": str(row[13] or ""), "category": row[14] or "market_move",
+        }
+        for row in rows
+    ]
+
+
 @failover.operation("bot_meta", write=False)
 async def get_meta(key: str) -> str | None:
     """Универсальное key-value хранилище для мелких значений (например,
@@ -770,5 +799,38 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
             "retry_count": int(row[8] or 0),
             "corroborating_sources": corroborating if isinstance(corroborating, list) else [],
             "analysis": analysis if isinstance(analysis, dict) else None,
+        })
+    return result
+
+
+@failover.operation("news_items", write=False)
+async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
+    """Return recent archived stories, including their persisted AI analysis."""
+    import json
+    safe_limit = max(1, min(int(limit), 100))
+    safe_hours = max(1, min(int(hours), 24 * 14))
+    async with db_compat.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT news_id, title, source, url, summary, published_at, "
+            "source_count, analysis_json, processing_status "
+            "FROM news_items WHERE (published_at IS NULL OR published_at = '' "
+            "OR published_at >= datetime('now', ? || ' hours')) "
+            "ORDER BY CASE WHEN published_at IS NULL OR published_at = '' THEN 1 ELSE 0 END, "
+            "published_at DESC, last_seen_at DESC LIMIT ?",
+            (f"-{safe_hours}", safe_limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    result = []
+    for row in rows:
+        try:
+            analysis = json.loads(row[7]) if row[7] else None
+        except (TypeError, ValueError):
+            analysis = None
+        result.append({
+            "id": row[0], "title": row[1] or "", "source": row[2] or "",
+            "url": row[3] or "", "summary": row[4] or "",
+            "published_at": str(row[5] or ""), "source_count": int(row[6] or 1),
+            "analysis": analysis if isinstance(analysis, dict) else None,
+            "status": row[8] or "collected",
         })
     return result
