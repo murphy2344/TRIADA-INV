@@ -139,6 +139,8 @@ h1,h2,h3,p { margin-top: 0; }
 .bottom-nav { position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; height: calc(70px + env(safe-area-inset-bottom)); padding: 8px 7px env(safe-area-inset-bottom); display: grid; grid-template-columns: repeat(5,1fr); background: rgba(13,14,17,.92); border-top: 1px solid var(--line); backdrop-filter: blur(24px); }
 .bottom-nav button { position: relative; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: #686f79; font-size: 8px; cursor: pointer; transition: color .18s ease; }.bottom-nav button.active { color: #f4f5f7; }.bottom-nav button.active::before { content:"";position:absolute;top:-8px;width:22px;height:2px;border-radius:2px;background:#f4f5f7; }
 .locked { min-height:100vh;padding:40px 26px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:radial-gradient(circle at 50% 38%,rgba(74,140,255,.12),transparent 28%),var(--bg)}.locked .triangle-logo{width:53px;height:47px;margin-bottom:27px}.locked h1{max-width:420px;margin-bottom:10px;font-size:27px;letter-spacing:-.04em}.locked p{max-width:420px;color:var(--muted);font-size:13px;line-height:1.55}.locked>svg{margin-top:18px;color:#8194b4}
+.loading-ring { width: 23px; height: 23px; margin-top: 20px; border: 2px solid #29303a; border-top-color: #b6c8ef; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
 @media (min-width: 760px) {
   .app-shell { padding-left: 86px; padding-bottom: 0; }

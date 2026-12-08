@@ -23,6 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
+import { createSession, type SessionUser } from "./api";
 
 type PrimaryScreen = "home" | "markets" | "news" | "portfolio" | "ai";
 type Screen = PrimaryScreen | "analytics" | "alerts" | "history";
@@ -243,8 +244,12 @@ function HistoryScreen() {
   return <><section className="track-summary"><div><span className="eyebrow">ПРОВЕРЕННЫЕ СИГНАЛЫ</span><strong>61.3%</strong><small>103 верных · 65 неверных</small></div><div><span className="eyebrow">ОЖИДАЮТ ОЦЕНКИ</span><strong>217</strong><small>не включены в точность</small></div></section><p className="method-note">Исторический срез 12–16 ноября 2026 года. Небольшая методологически неполная выборка — не доказательство прогнозного преимущества.</p><div className="filter-row"><button className="active">Все</button><button>Открытые</button><button>Проверенные</button></div><div className="track-list">{[{s:'AAPL',d:'LONG',r:'+2.4%',state:'Верно',up:true},{s:'DXY',d:'SHORT',r:'−0.8%',state:'Неверно',up:false},{s:'NVDA',d:'LONG',r:'—',state:'Открыта',up:null}].map(x=><div className="track-row" key={x.s}><span className="asset-logo">{x.s[0]}</span><span><b>{x.s} · {x.d}</b><small>Горизонт и исходный контекст сохранены</small></span><span className="asset-price"><b>{x.r}</b><Change tone={x.up===null?'neutral':x.up?'positive':'negative'}>{x.state}</Change></span></div>)}</div></>;
 }
 
-function LockedScreen() {
-  return <main className="locked"><TriangleLogo/><h1>Откройте TRIADA-INV в Telegram</h1><p>Авторизация и доступ к персональным данным выполняются только через защищённый запуск Mini App.</p><ShieldCheck size={22}/></main>;
+function LockedScreen({ invalid = false }: { invalid?: boolean }) {
+  return <main className="locked"><TriangleLogo/><h1>{invalid ? "Не удалось подтвердить сессию" : "Откройте TRIADA-INV в Telegram"}</h1><p>{invalid ? "Закройте Mini App и откройте его заново через бота TRIADA-INV." : "Авторизация и доступ к персональным данным выполняются только через защищённый запуск Mini App."}</p><ShieldCheck size={22}/></main>;
+}
+
+function LoadingScreen() {
+  return <main className="locked"><TriangleLogo/><h1>Проверяем защищённую сессию</h1><p>Telegram initData подтверждается на сервере TRIADA-INV.</p><span className="loading-ring" /></main>;
 }
 
 function App() {
@@ -252,14 +257,39 @@ function App() {
   const preview = import.meta.env.DEV || new URLSearchParams(window.location.search).get("preview") === "1";
   const demoData = true;
   const [screen, setScreen] = useState<Screen>(() => parseLaunchTarget(readLaunchTarget(webApp)));
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const [authStatus, setAuthStatus] = useState<"loading" | "ready" | "failed">(
+    preview ? "ready" : "loading",
+  );
+
+  useEffect(() => {
+    if (preview) return;
+    if (!webApp?.initData) {
+      setAuthStatus("failed");
+      return;
+    }
+    const controller = new AbortController();
+    createSession(webApp.initData, controller.signal)
+      .then((user) => {
+        setSessionUser(user);
+        setAuthStatus("ready");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setAuthStatus("failed");
+      });
+    return () => controller.abort();
+  }, [preview, webApp]);
 
   useEffect(() => { window.scrollTo({ top: 0, behavior: "smooth" }); }, [screen]);
 
   if (!webApp?.initData && !preview) return <LockedScreen />;
+  if (authStatus === "loading") return <LoadingScreen />;
+  if (authStatus === "failed") return <LockedScreen invalid />;
 
   const open = (next: Screen) => setScreen(next);
   const primary = nav.some(item => item.id === screen) ? screen as PrimaryScreen : null;
-  const name = webApp?.initDataUnsafe?.user?.first_name;
+  const name = sessionUser?.first_name;
 
   return (
     <div className="app-shell">

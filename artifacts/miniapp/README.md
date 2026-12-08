@@ -20,7 +20,7 @@ Vite development mode enables the clearly labelled interface preview. A producti
 
 - All visible market and portfolio figures are interface demo data and carry a persistent demo banner.
 - No provider secret is used or bundled.
-- Telegram `initData` is not yet accepted as authenticated by this frontend. Server-side validation is the next backend milestone.
+- Telegram `initData` is sent to `/api/miniapp/session` and must pass server-side HMAC and freshness validation before the interface unlocks.
 - Do not deploy this foundation as a live financial-data surface until the authenticated API replaces demo data.
 
 See `docs/mini_app_product_spec.md` for the consolidated product contract.
