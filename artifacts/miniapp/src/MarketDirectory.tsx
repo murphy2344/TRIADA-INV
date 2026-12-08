@@ -33,6 +33,7 @@ const percent = new Intl.NumberFormat("ru-RU", {
 const dollars = new Intl.NumberFormat("ru-RU", {
   style: "currency", currency: "USD", maximumFractionDigits: 4,
 });
+const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
 
 function dailyChange(quote?: LiveQuote) {
   return quote?.day_change_pct ?? quote?.change_pct;
@@ -134,7 +135,7 @@ export function MarketDirectory({ initData, preview, active, saved, canSave, onF
           <button className="directory-open" onClick={() => onSelect(item.symbol)}>
             <span className={`directory-mark directory-mark--${item.category ?? "saved"}`}>{item.symbol.slice(0, 2)}</span>
             <span className="directory-name"><b>{item.name}</b><small>{item.symbol}{label && ` · ${label}`}</small></span>
-            <span className="directory-price"><b>{quote ? dollars.format(quote.price) : "—"}</b><PriceChange value={dailyChange(quote)}/></span>
+            <span className="directory-price"><b>{quote ? (item.category ? dollars : decimal).format(quote.price) : "—"}</b><PriceChange value={dailyChange(quote)}/></span>
           </button>
           <button className="directory-star" disabled={busy || !canSave} aria-pressed={favorite}
             aria-label={`Избранное: ${item.symbol}`} onClick={() => void toggle(item.symbol)}>
