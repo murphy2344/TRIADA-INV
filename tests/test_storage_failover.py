@@ -231,6 +231,28 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await storage.is_published("recent-item"))
             self.assertFalse(await storage.is_published("old-item"))
 
+    async def test_news_checkpoint_excludes_completed_analysis(self):
+        await storage.archive_news_items([
+            {"id": "pending-item", "title": "pending"},
+            {"id": "completed-item", "title": "completed"},
+        ])
+        await storage.update_news_processing(
+            "completed-item", "published", {"body": "large completed payload" * 1000}
+        )
+        await failover.refresh("news_items")
+
+        phase, base = await failover.fields("news_items", "phase", "base")
+        image = failover.unpack(base)
+        news_id = image["columns"].index("news_id")
+        backed_up = {row[news_id] for row in image["rows"]}
+        self.assertEqual(phase, "clean")
+        self.assertIn("pending-item", backed_up)
+        self.assertNotIn("completed-item", backed_up)
+
+        with self.outage():
+            self.assertEqual([item["id"] for item in await storage.get_pending_news()],
+                             ["pending-item"])
+
     async def test_concurrent_offline_updates_preserve_both_users(self):
         import asyncio
         with self.outage():
