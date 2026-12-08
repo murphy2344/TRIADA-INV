@@ -13,7 +13,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
-from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands
+from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands, miniapp_menu
 from modules.miniapp_api import register_miniapp_routes
 from modules.scheduler import build_scheduler
 from modules.telegram_sender import notify_admin
@@ -181,6 +181,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
           [InlineKeyboardButton("📺 Каналы", callback_data="admin_channels")],
       ]
 
+      miniapp_button = miniapp_menu.launch_button()
+      if miniapp_button and update.effective_chat.type == "private":
+          keyboard.insert(0, [miniapp_button])
+
       await update.message.reply_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard))
   else:
       text = (
@@ -208,6 +212,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
           [InlineKeyboardButton("📚 Инструкция", callback_data="user_help"),
            InlineKeyboardButton("💬 Обратная связь", callback_data="user_feedback")],
       ]
+
+      miniapp_button = miniapp_menu.launch_button()
+      if miniapp_button and update.effective_chat.type == "private":
+          keyboard.insert(0, [miniapp_button])
 
       await update.message.reply_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard))
 
@@ -1007,6 +1015,15 @@ async def main():
 
       # Setup bot menu commands (different for admin and users)
       await bot_commands.setup_bot_commands(application.bot, admin_id)
+
+      try:
+          if await miniapp_menu.configure_menu_button(application.bot):
+              logger.info("Telegram Mini App menu button configured")
+          else:
+              logger.warning("MINIAPP_URL is not configured; Mini App menu button disabled")
+      except Exception as exc:
+          # A transient Telegram API failure must not stop polling or scheduled jobs.
+          logger.error("Could not configure Telegram Mini App menu button: %s", type(exc).__name__)
 
       topic_ids = await forum_topics.ensure_topics_exist(application.bot, GROUP_CHAT_ID)
       forum_topics.set_topic_ids(topic_ids)
