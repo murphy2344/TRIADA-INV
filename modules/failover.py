@@ -123,7 +123,12 @@ def normalize(row):
 async def checkpoint(pg, table):
     predicate = ""
     if table == "news_items":
-        predicate = " WHERE last_seen_at >= CURRENT_TIMESTAMP - INTERVAL '4 days'"
+        # Only the recoverable processing queue is needed during an outage.
+        # Completed analysis payloads dominate the archive size and published
+        # items are already protected from duplicates by published_news.
+        predicate = (" WHERE last_seen_at >= CURRENT_TIMESTAMP - INTERVAL '4 days'"
+                     " AND (processing_status IN ('collected','ready_to_publish')"
+                     " OR (processing_status='failed' AND COALESCE(retry_count,0) < 10))")
     elif table == "published_news":
         # The full publication archive grows without bound. Failover only needs
         # the same recent working set that can reappear in active news feeds.
