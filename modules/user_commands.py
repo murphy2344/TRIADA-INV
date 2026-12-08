@@ -101,7 +101,7 @@ async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("❌ Количество и цена должны быть положительными")
             return
 
-        await storage.add_to_portfolio(user_id, ticker, quantity, price)
+        await storage.add_to_portfolio(user_id, ticker, quantity, price, operation_id=f"{user_id}:{update.update_id}")
         await update.message.reply_text(
             f"✅ Добавлено в портфель:\n"
             f"<b>{ticker}</b> × {quantity} по ${price:.2f}",
@@ -130,7 +130,7 @@ async def cmd_remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ticker = context.args[0].upper()
         quantity = float(context.args[1]) if len(context.args) > 1 else None
 
-        await storage.remove_from_portfolio(user_id, ticker, quantity)
+        await storage.remove_from_portfolio(user_id, ticker, quantity, operation_id=f"{user_id}:{update.update_id}")
 
         if quantity:
             await update.message.reply_text(f"✅ Удалено: <b>{ticker}</b> × {quantity}", parse_mode="HTML")
@@ -183,7 +183,7 @@ async def cmd_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         direction = "above" if target_price > current_price else "below"
 
-        await storage.add_alert(user_id, ticker, target_price, direction)
+        await storage.add_alert(user_id, ticker, target_price, direction, operation_id=f"{user_id}:{update.update_id}")
 
         emoji = "▲" if direction == "above" else "▼"
         await update.message.reply_text(
@@ -209,7 +209,7 @@ async def cmd_delalert(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         alert_id = int(context.args[0])
-        await storage.delete_alert(user_id, alert_id)
+        await storage.delete_alert(user_id, alert_id, operation_id=f"{user_id}:{update.update_id}")
         await update.message.reply_text("✅ Алерт удалён")
     except ValueError:
         await update.message.reply_text("❌ ID должен быть числом")
@@ -258,7 +258,7 @@ async def cmd_watch(update: Update, context: ContextTypes.DEFAULT_TYPE):
     added = []
     for ticker in context.args:
         ticker = ticker.upper()
-        await storage.add_to_watchlist(user_id, ticker)
+        await storage.add_to_watchlist(user_id, ticker, operation_id=f"{user_id}:{update.update_id}:{ticker}")
         added.append(ticker)
 
     await update.message.reply_text(
@@ -276,7 +276,7 @@ async def cmd_unwatch(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     ticker = context.args[0].upper()
-    await storage.remove_from_watchlist(user_id, ticker)
+    await storage.remove_from_watchlist(user_id, ticker, operation_id=f"{user_id}:{update.update_id}")
     await update.message.reply_text(f"✅ <b>{ticker}</b> удалён из watchlist", parse_mode="HTML")
 
 
@@ -455,7 +455,7 @@ async def cmd_smartalert(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"❌ Неизвестный тип алерта: {alert_type}")
             return
 
-        await storage.add_smart_alert(user_id, ticker, alert_type, params)
+        await storage.add_smart_alert(user_id, ticker, alert_type, params, operation_id=f"{user_id}:{update.update_id}")
 
         # Format message
         type_names = {

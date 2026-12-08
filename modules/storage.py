@@ -1,4 +1,4 @@
-from modules import db_compat
+from modules import db_compat, failover
 import logging
 from config.config import DB_PATH
 import os
@@ -6,6 +6,12 @@ import os
 logger = logging.getLogger(__name__)
 
 async def init_db():
+    if failover.enabled():
+        return await failover.start(initialize_primary)
+    return await initialize_primary()
+
+
+async def initialize_primary():
     if db_compat.is_postgres():
         # The migration is intentionally explicit and version-controlled.
         from pathlib import Path
@@ -24,140 +30,144 @@ async def init_db():
         return
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     async with db_compat.connect(DB_PATH) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS published_news (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                news_id TEXT UNIQUE,
-                title TEXT,
-                source TEXT,
-                url TEXT,
-                published_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                post_type TEXT
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS news_items (
-                news_id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                source TEXT,
-                source_domain TEXT,
-                url TEXT,
-                summary TEXT,
-                published_at TEXT,
-                source_count INTEGER DEFAULT 1,
-                corroborating_sources_json TEXT,
-                first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                processed_at TIMESTAMP,
-                processing_status TEXT DEFAULT 'collected',
-                analysis_json TEXT,
-                post_type TEXT,
-                retry_count INTEGER DEFAULT 0
-            )
-        """)
-        async with db.execute("PRAGMA table_info(news_items)") as cursor:
-            news_columns = {row[1] for row in await cursor.fetchall()}
-        if "source_count" not in news_columns:
-            await db.execute("ALTER TABLE news_items ADD COLUMN source_count INTEGER DEFAULT 1")
-        if "corroborating_sources_json" not in news_columns:
-            await db.execute("ALTER TABLE news_items ADD COLUMN corroborating_sources_json TEXT")
-        if "retry_count" not in news_columns:
-            await db.execute("ALTER TABLE news_items ADD COLUMN retry_count INTEGER DEFAULT 0")
-        await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_published_at ON news_items(published_at)")
-        await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_status ON news_items(processing_status, last_seen_at)")
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS bot_stats (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                date TEXT UNIQUE,
-                posts_count INTEGER DEFAULT 0,
-                errors_count INTEGER DEFAULT 0
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS recommendations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticker TEXT,
-                subject TEXT,
-                recommendation TEXT,
-                price_at_post REAL,
-                posted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                checked INTEGER DEFAULT 0,
-                correct INTEGER,
-                price_after REAL,
-                signal_id TEXT,
-                entry_time TIMESTAMP,
-                category TEXT DEFAULT 'market_move',
-                confidence REAL,
-                source TEXT,
-                horizon_hours INTEGER DEFAULT 24,
-                pnl_percent REAL,
-                max_drawdown_percent REAL,
-                direction_correct INTEGER
-            )
-        """)
-        async with db.execute("PRAGMA table_info(recommendations)") as cursor:
-            columns = {row[1] for row in await cursor.fetchall()}
-        migrations = {
-            "signal_id": "TEXT",
-            "entry_time": "TIMESTAMP",
-            "category": "TEXT DEFAULT 'market_move'",
-            "confidence": "REAL",
-            "source": "TEXT",
-            "horizon_hours": "INTEGER DEFAULT 24",
-            "pnl_percent": "REAL",
-            "max_drawdown_percent": "REAL",
-            "direction_correct": "INTEGER",
-        }
-        for column, definition in migrations.items():
-            if column not in columns:
-                await db.execute(
-                    f"ALTER TABLE recommendations ADD COLUMN {column} {definition}"
-                )
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS bot_meta (
-                key TEXT PRIMARY KEY,
-                value TEXT
-            )
-        """)
-        # User portfolios
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS user_portfolios (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER,
-                ticker TEXT,
-                quantity REAL,
-                avg_price REAL,
-                added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(user_id, ticker)
-            )
-        """)
-        # User price alerts
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS user_alerts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER,
-                ticker TEXT,
-                alert_type TEXT DEFAULT 'price',
-                target_price REAL,
-                direction TEXT,
-                params TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                triggered INTEGER DEFAULT 0
-            )
-        """)
-        # User watchlists
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS user_watchlists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER,
-                ticker TEXT,
-                added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(user_id, ticker)
-            )
-        """)
-        await db.commit()
+        await init_sqlite_schema(db)
     logger.info("Database initialized")
 
+async def init_sqlite_schema(db):
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS published_news (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            news_id TEXT UNIQUE,
+            title TEXT,
+            source TEXT,
+            url TEXT,
+            published_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            post_type TEXT
+        )
+    """)
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS news_items (
+            news_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            source TEXT,
+            source_domain TEXT,
+            url TEXT,
+            summary TEXT,
+            published_at TEXT,
+            source_count INTEGER DEFAULT 1,
+            corroborating_sources_json TEXT,
+            first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            processed_at TIMESTAMP,
+            processing_status TEXT DEFAULT 'collected',
+            analysis_json TEXT,
+            post_type TEXT,
+            retry_count INTEGER DEFAULT 0
+        )
+    """)
+    async with db.execute("PRAGMA table_info(news_items)") as cursor:
+        news_columns = {row[1] for row in await cursor.fetchall()}
+    if "source_count" not in news_columns:
+        await db.execute("ALTER TABLE news_items ADD COLUMN source_count INTEGER DEFAULT 1")
+    if "corroborating_sources_json" not in news_columns:
+        await db.execute("ALTER TABLE news_items ADD COLUMN corroborating_sources_json TEXT")
+    if "retry_count" not in news_columns:
+        await db.execute("ALTER TABLE news_items ADD COLUMN retry_count INTEGER DEFAULT 0")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_published_at ON news_items(published_at)")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_status ON news_items(processing_status, last_seen_at)")
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS bot_stats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT UNIQUE,
+            posts_count INTEGER DEFAULT 0,
+            errors_count INTEGER DEFAULT 0
+        )
+    """)
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS recommendations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticker TEXT,
+            subject TEXT,
+            recommendation TEXT,
+            price_at_post REAL,
+            posted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            checked INTEGER DEFAULT 0,
+            correct INTEGER,
+            price_after REAL,
+            signal_id TEXT,
+            entry_time TIMESTAMP,
+            category TEXT DEFAULT 'market_move',
+            confidence REAL,
+            source TEXT,
+            horizon_hours INTEGER DEFAULT 24,
+            pnl_percent REAL,
+            max_drawdown_percent REAL,
+            direction_correct INTEGER
+        )
+    """)
+    async with db.execute("PRAGMA table_info(recommendations)") as cursor:
+        columns = {row[1] for row in await cursor.fetchall()}
+    migrations = {
+        "signal_id": "TEXT",
+        "entry_time": "TIMESTAMP",
+        "category": "TEXT DEFAULT 'market_move'",
+        "confidence": "REAL",
+        "source": "TEXT",
+        "horizon_hours": "INTEGER DEFAULT 24",
+        "pnl_percent": "REAL",
+        "max_drawdown_percent": "REAL",
+        "direction_correct": "INTEGER",
+    }
+    for column, definition in migrations.items():
+        if column not in columns:
+            await db.execute(
+                f"ALTER TABLE recommendations ADD COLUMN {column} {definition}"
+            )
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS bot_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        )
+    """)
+    # User portfolios
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS user_portfolios (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            ticker TEXT,
+            quantity REAL,
+            avg_price REAL,
+            added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, ticker)
+        )
+    """)
+    # User price alerts
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS user_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            ticker TEXT,
+            alert_type TEXT DEFAULT 'price',
+            target_price REAL,
+            direction TEXT,
+            params TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            triggered INTEGER DEFAULT 0
+        )
+    """)
+    # User watchlists
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS user_watchlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            ticker TEXT,
+            added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, ticker)
+        )
+    """)
+    await db.commit()
+
+@failover.operation("published_news", write=False)
 async def is_published(news_id: str) -> bool:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -165,6 +175,7 @@ async def is_published(news_id: str) -> bool:
         ) as cursor:
             return await cursor.fetchone() is not None
 
+@failover.operation("published_news", write=True)
 async def mark_published(news_id: str, title: str, source: str, url: str, post_type: str):
     async with db_compat.connect(DB_PATH) as db:
         try:
@@ -175,7 +186,9 @@ async def mark_published(news_id: str, title: str, source: str, url: str, post_t
             await db.commit()
         except Exception as e:
             logger.error(f"DB mark_published error: {e}")
+            raise
 
+@failover.operation("published_news", write=False)
 async def get_recent_titles(hours: int = 6) -> list:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -185,6 +198,7 @@ async def get_recent_titles(hours: int = 6) -> list:
             rows = await cursor.fetchall()
             return [r[0] for r in rows]
 
+@failover.operation("bot_stats", write=True)
 async def increment_stats():
     from datetime import date
     today = date.today().isoformat()
@@ -198,7 +212,9 @@ async def increment_stats():
             await db.commit()
         except Exception as e:
             logger.error(f"DB increment_stats error: {e}")
+            raise
 
+@failover.operation("bot_stats", write=True)
 async def increment_error_stats():
     """Increment the daily error counter used by the health dashboard."""
     from datetime import date
@@ -213,8 +229,10 @@ async def increment_error_stats():
             await db.commit()
         except Exception as e:
             logger.error("DB increment_error_stats error: %s", e)
+            raise
 
 
+@failover.operation("bot_stats", write=False)
 async def get_today_stats() -> dict:
     from datetime import date
     today = date.today().isoformat()
@@ -228,6 +246,7 @@ async def get_today_stats() -> dict:
             return {"posts": 0, "errors": 0}
 
 
+@failover.operation("recommendations", write=True)
 async def save_recommendation(
     ticker: str,
     subject: str,
@@ -260,8 +279,10 @@ async def save_recommendation(
             await db.commit()
         except Exception as e:
             logger.error(f"DB save_recommendation error: {e}")
+            raise
 
 
+@failover.operation("recommendations", write=False)
 async def get_unchecked_recommendations(older_than_hours: int | None = None) -> list:
     """Return unchecked signals whose configured horizon has elapsed."""
     async with db_compat.connect(DB_PATH) as db:
@@ -295,6 +316,7 @@ async def get_unchecked_recommendations(older_than_hours: int | None = None) -> 
             ]
 
 
+@failover.operation("recommendations", write=True)
 async def update_recommendation_result(
     rec_id: int,
     price_after: float,
@@ -316,8 +338,10 @@ async def update_recommendation_result(
             await db.commit()
         except Exception as e:
             logger.error(f"DB update_recommendation_result error: {e}")
+            raise
 
 
+@failover.operation("recommendations", write=False)
 async def get_accuracy_stats(days: int = 7) -> dict:
     """% попаданий рекомендаций за последние N дней — для weekly recap и /status."""
     async with db_compat.connect(DB_PATH) as db:
@@ -348,6 +372,7 @@ async def get_accuracy_stats(days: int = 7) -> dict:
             }
 
 
+@failover.operation("recommendations", write=False)
 async def get_track_record_by_category(days: int = 7) -> list[dict]:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -369,6 +394,7 @@ async def get_track_record_by_category(days: int = 7) -> list[dict]:
     return result
 
 
+@failover.operation("bot_meta", write=False)
 async def get_meta(key: str) -> str | None:
     """Универсальное key-value хранилище для мелких значений (например,
     ID закреплённого сообщения с пульсом рынка)."""
@@ -378,6 +404,7 @@ async def get_meta(key: str) -> str | None:
             return row[0] if row else None
 
 
+@failover.operation("bot_meta", write=True)
 async def set_meta(key: str, value: str):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -414,6 +441,7 @@ async def mark_alerted(ticker: str, signal_type: str):
     await set_meta(key, datetime.datetime.utcnow().isoformat())
 
 
+@failover.operation("bot_meta", write=True)
 async def clear_stale_alerts(cooldown_hours: int = 24):
     """Чистит записи об алертах старше cooldown_hours — вызывать периодически,
     иначе was_alerted_recently будет молчать вечно (bot_meta без TTL)."""
@@ -428,15 +456,17 @@ async def clear_stale_alerts(cooldown_hours: int = 24):
         for key, value in rows:
             try:
                 ts = datetime.datetime.fromisoformat(value)
-                if ts < cutoff:
-                    await db.execute("DELETE FROM bot_meta WHERE key = ?", (key,))
-            except Exception:
+                expired = ts < cutoff
+            except (TypeError, ValueError):
                 continue
+            if expired:
+                await db.execute("DELETE FROM bot_meta WHERE key = ?", (key,))
         await db.commit()
 
 
 # ─── User Portfolio Functions ────────────────────────────────────────────────
 
+@failover.operation("user_portfolios", write=True)
 async def add_to_portfolio(user_id: int, ticker: str, quantity: float, avg_price: float):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -452,6 +482,7 @@ async def add_to_portfolio(user_id: int, ticker: str, quantity: float, avg_price
         await db.commit()
 
 
+@failover.operation("user_portfolios", write=True)
 async def remove_from_portfolio(user_id: int, ticker: str, quantity: float = None):
     async with db_compat.connect(DB_PATH) as db:
         if quantity is None:
@@ -472,6 +503,7 @@ async def remove_from_portfolio(user_id: int, ticker: str, quantity: float = Non
         await db.commit()
 
 
+@failover.operation("user_portfolios", write=False)
 async def get_portfolio(user_id: int) -> list:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -484,6 +516,7 @@ async def get_portfolio(user_id: int) -> list:
 
 # ─── User Alerts Functions ───────────────────────────────────────────────────
 
+@failover.operation("user_alerts", write=True)
 async def add_alert(user_id: int, ticker: str, target_price: float, direction: str):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -494,6 +527,7 @@ async def add_alert(user_id: int, ticker: str, target_price: float, direction: s
         await db.commit()
 
 
+@failover.operation("user_alerts", write=True)
 async def add_smart_alert(user_id: int, ticker: str, alert_type: str, params: dict = None):
     """Add a smart alert (breakout, RSI, volume, etc.)."""
     import json
@@ -506,6 +540,7 @@ async def add_smart_alert(user_id: int, ticker: str, alert_type: str, params: di
         await db.commit()
 
 
+@failover.operation("user_alerts", write=False)
 async def get_user_alerts(user_id: int) -> list:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -528,6 +563,7 @@ async def get_user_alerts(user_id: int) -> list:
             ]
 
 
+@failover.operation("user_alerts", write=False)
 async def get_all_active_alerts() -> list:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -549,6 +585,7 @@ async def get_all_active_alerts() -> list:
             ]
 
 
+@failover.operation("user_alerts", write=True)
 async def mark_alert_triggered(alert_id: int):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -558,6 +595,7 @@ async def mark_alert_triggered(alert_id: int):
         await db.commit()
 
 
+@failover.operation("user_alerts", write=True)
 async def delete_alert(user_id: int, alert_id: int):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -569,6 +607,7 @@ async def delete_alert(user_id: int, alert_id: int):
 
 # ─── User Watchlist Functions ────────────────────────────────────────────────
 
+@failover.operation("user_watchlists", write=True)
 async def add_to_watchlist(user_id: int, ticker: str):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -578,6 +617,7 @@ async def add_to_watchlist(user_id: int, ticker: str):
         await db.commit()
 
 
+@failover.operation("user_watchlists", write=True)
 async def remove_from_watchlist(user_id: int, ticker: str):
     async with db_compat.connect(DB_PATH) as db:
         await db.execute(
@@ -587,6 +627,7 @@ async def remove_from_watchlist(user_id: int, ticker: str):
         await db.commit()
 
 
+@failover.operation("user_watchlists", write=False)
 async def get_watchlist(user_id: int) -> list:
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
@@ -597,6 +638,7 @@ async def get_watchlist(user_id: int) -> list:
             return [r[0] for r in rows]
 
 
+@failover.operation("news_items", write=True)
 async def archive_news_items(items: list[dict]) -> int:
     """Persist raw collected news before analysis; safe to call repeatedly."""
     if not items:
@@ -644,6 +686,7 @@ async def archive_news_items(items: list[dict]) -> int:
     return archived
 
 
+@failover.operation("news_items", write=True)
 async def update_news_processing(
     news_id: str, status: str, analysis: dict | None = None, post_type: str | None = None
 ) -> None:
@@ -668,6 +711,7 @@ async def update_news_processing(
         await db.commit()
 
 
+@failover.operation("news_items", write=False)
 async def get_pending_news(limit: int = 100) -> list[dict]:
     """Return collected news awaiting AI processing, oldest queued market events first."""
     import json

@@ -4,7 +4,7 @@ import io
 import logging
 import os
 import threading
-import uuid
+from contextlib import AsyncExitStack
 from datetime import datetime
 
 import pytz
@@ -13,7 +13,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
-from modules import pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands
+from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands
 from modules.scheduler import build_scheduler
 from modules.telegram_sender import notify_admin
 
@@ -251,8 +251,14 @@ async def cmd_removechannel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 @admin_only
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
   uptime = str(datetime.now() - BOT_START_TIME).split(".")[0]
-  stats = await storage.get_today_stats()
-  accuracy = await storage.get_accuracy_stats(days=7)
+  try:
+      stats = await storage.get_today_stats()
+      accuracy = await storage.get_accuracy_stats(days=7)
+  except Exception:
+      if not failover.enabled():
+          raise
+      await update.message.reply_text("Статистика сейчас недоступна.\n" + failover.admin_summary())
+      return
 
   next_jobs = []
   if scheduler:
@@ -279,6 +285,8 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
       f"{accuracy_line}\n\n"
       f"<b>Следующие задачи:</b>\n{next_str}"
   )
+  if failover.enabled():
+      text += "\n\n" + failover.admin_summary()
   await update.message.reply_text(text, parse_mode="HTML")
 
 
@@ -915,10 +923,9 @@ async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def main():
   global application, scheduler
 
-  await storage.init_db()
-
   threading.Thread(target=run_flask, daemon=True).start()
   logger.info("Flask dashboard started on :5000")
+  await storage.init_db()
 
   is_render = bool(os.environ.get("RENDER"))
   if not is_render:
@@ -984,57 +991,17 @@ async def main():
   admin_id = str(ADMIN_ID) if ADMIN_ID else ""
   application.bot_data["admin_id"] = admin_id
 
-  async with application:
-      await application.initialize()
+  async with application, AsyncExitStack() as shutdown:
+      if failover.enabled():
+          async def notify_storage(message):
+              if admin_id:
+                  await application.bot.send_message(chat_id=admin_id, text=message)
+          monitor = asyncio.create_task(failover.monitor(storage.initialize_primary, notify_storage))
+          shutdown.callback(monitor.cancel)
+
+      await shutdown.enter_async_context(dedup.polling_lease())
       await application.start()
-
-      polling_owner = f"{os.getpid()}-{uuid.uuid4().hex}"
-      polling_lock_name = "telegram_polling"
-      polling_lock_acquired = False
-      polling_renew_task = None
-
-      if dedup.USE_REDIS:
-          # Render can overlap old/new processes during a deploy. Wait for
-          # the old process to release the lock instead of causing Telegram's
-          # 409 Conflict by starting a second getUpdates request.
-          for _ in range(90):
-              polling_lock_acquired = await dedup.acquire_lock(
-                  polling_lock_name, polling_owner, ttl=120
-              )
-              if polling_lock_acquired:
-                  break
-              logger.warning("Another TRIADA process owns Telegram polling; waiting 2s")
-              await asyncio.sleep(2)
-
-          if not polling_lock_acquired:
-              # application.start() has already run, but the updater has not.
-              # Stop the application before leaving the async context so its
-              # __aexit__ does not raise a second "Application is still running"
-              # error and obscure the actual lock-contention failure.
-              logger.error(
-                  "Telegram polling lock is busy for 180s; stopping this instance "
-                  "without starting a second getUpdates loop"
-              )
-              await application.stop()
-              raise RuntimeError(
-                  "Telegram polling lock is busy for 180s; refusing to start a second getUpdates loop"
-              )
-
-          async def renew_polling_lock():
-              while True:
-                  await asyncio.sleep(30)
-                  if not await dedup.renew_lock(
-                      polling_lock_name, polling_owner, ttl=120
-                  ):
-                      logger.error("Telegram polling lock was lost; stopping this process")
-                      return
-
-          polling_renew_task = asyncio.create_task(renew_polling_lock())
-      else:
-          logger.warning(
-              "Redis is unavailable: Telegram polling cannot be protected from "
-              "a second Render process"
-          )
+      shutdown.push_async_callback(application.stop)
 
       # Setup bot menu commands (different for admin and users)
       await bot_commands.setup_bot_commands(application.bot, admin_id)
@@ -1064,6 +1031,8 @@ async def main():
           db_url = db_compat.DATABASE_URL
           if db_compat.is_postgres():
               db_label = "Neon PostgreSQL" if "neon.tech" in db_url.lower() else "PostgreSQL"
+              if failover.enabled():
+                  db_label = "Хранилище (" + failover.MODE_LABELS.get(failover.modes.get("bot_stats"), "проверка") + ")"
               db_status = f"{'🟢' if sqlite_ok else '🔴'} {db_label} — {'подключение и запрос OK' if sqlite_ok else 'ошибка подключения / запроса'}"
           else:
               db_label = "SQLite"
@@ -1112,6 +1081,7 @@ async def main():
       # run scheduled jobs alongside the currently active instance.
       scheduler = build_scheduler(application.bot, admin_id)
       scheduler.start()
+      shutdown.callback(scheduler.shutdown, wait=False)
       logger.info("Scheduler started with all jobs (misfire_grace_time=600s)")
       if admin_id:
           # Recheck core dependencies after scheduler startup, then edit the original Telegram message.
@@ -1168,17 +1138,11 @@ async def main():
               logger.warning("Could not edit startup diagnostic message: %s", type(exc).__name__)
 
 
-      try:
-          if application.updater:
-              await application.updater.start_polling(drop_pending_updates=False)
-          logger.info("Bot polling started — TRIADA INVESTING is live")
-          while True:
-              await asyncio.sleep(1)
-      finally:
-          if polling_renew_task:
-              polling_renew_task.cancel()
-          if polling_lock_acquired:
-              await dedup.release_lock(polling_lock_name, polling_owner)
+      if application.updater:
+          await application.updater.start_polling(drop_pending_updates=False)
+          shutdown.push_async_callback(application.updater.stop)
+      logger.info("Bot polling started — TRIADA INVESTING is live")
+      await asyncio.Event().wait()
 
 
 if __name__ == "__main__":
