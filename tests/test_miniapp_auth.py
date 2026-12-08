@@ -108,3 +108,97 @@ def test_session_route_is_unavailable_without_server_token():
 
     assert response.status_code == 503
     assert response.get_json() == {"ok": False, "error": "server_not_configured"}
+
+
+def test_overview_reads_only_authenticated_users_data(monkeypatch):
+    app = Flask(__name__)
+    register_miniapp_routes(app, lambda: TOKEN)
+    monkeypatch.setattr("modules.miniapp_auth.time.time", lambda: NOW)
+    calls = []
+
+    async def portfolio(user_id):
+        calls.append(("portfolio", user_id))
+        return [{"ticker": "AAPL", "quantity": 2.0, "avg_price": 170.0}]
+
+    async def watchlist(user_id):
+        calls.append(("watchlist", user_id))
+        return ["NVDA"]
+
+    async def alerts(user_id):
+        calls.append(("alerts", user_id))
+        return [{"id": 7, "ticker": "AAPL", "alert_type": "price"}]
+
+    monkeypatch.setattr("modules.miniapp_api.storage.get_portfolio", portfolio)
+    monkeypatch.setattr("modules.miniapp_api.storage.get_watchlist", watchlist)
+    monkeypatch.setattr("modules.miniapp_api.storage.get_user_alerts", alerts)
+
+    response = app.test_client().get(
+        "/api/miniapp/overview",
+        headers={"X-Telegram-Init-Data": signed_init_data()},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["portfolio"][0]["ticker"] == "AAPL"
+    assert payload["watchlist"] == ["NVDA"]
+    assert payload["alerts"][0]["id"] == 7
+    assert payload["truncated"] == {
+        "portfolio": False,
+        "watchlist": False,
+        "alerts": False,
+    }
+    assert calls == [("portfolio", 42), ("watchlist", 42), ("alerts", 42)]
+    assert "user_id" not in response.get_data(as_text=True)
+
+
+def test_overview_is_bounded(monkeypatch):
+    app = Flask(__name__)
+    register_miniapp_routes(app, lambda: TOKEN)
+    monkeypatch.setattr("modules.miniapp_auth.time.time", lambda: NOW)
+
+    async def many_portfolio(_user_id):
+        return [
+            {"ticker": f"T{i:03}", "quantity": 1.0, "avg_price": 1.0}
+            for i in range(250)
+        ]
+
+    async def no_items(_user_id):
+        return []
+
+    monkeypatch.setattr("modules.miniapp_api.storage.get_portfolio", many_portfolio)
+    monkeypatch.setattr("modules.miniapp_api.storage.get_watchlist", no_items)
+    monkeypatch.setattr("modules.miniapp_api.storage.get_user_alerts", no_items)
+
+    response = app.test_client().get(
+        "/api/miniapp/overview",
+        headers={"X-Telegram-Init-Data": signed_init_data()},
+    )
+
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert len(payload["portfolio"]) == 200
+    assert payload["truncated"]["portfolio"] is True
+
+
+def test_overview_fails_closed_when_storage_is_unavailable(monkeypatch):
+    app = Flask(__name__)
+    register_miniapp_routes(app, lambda: TOKEN)
+    monkeypatch.setattr("modules.miniapp_auth.time.time", lambda: NOW)
+
+    async def unavailable(_user_id):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr("modules.miniapp_api.storage.get_portfolio", unavailable)
+    monkeypatch.setattr("modules.miniapp_api.storage.get_watchlist", unavailable)
+    monkeypatch.setattr("modules.miniapp_api.storage.get_user_alerts", unavailable)
+
+    response = app.test_client().get(
+        "/api/miniapp/overview",
+        headers={"X-Telegram-Init-Data": signed_init_data()},
+    )
+
+    assert response.status_code == 503
+    assert response.get_json() == {
+        "ok": False,
+        "error": "data_temporarily_unavailable",
+    }

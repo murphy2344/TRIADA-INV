@@ -23,7 +23,12 @@ import {
   Zap,
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
-import { createSession, type SessionUser } from "./api";
+import {
+  createSession,
+  getPersonalOverview,
+  type PersonalOverview,
+  type SessionUser,
+} from "./api";
 
 type PrimaryScreen = "home" | "markets" | "news" | "portfolio" | "ai";
 type Screen = PrimaryScreen | "analytics" | "alerts" | "history";
@@ -118,7 +123,8 @@ function MarketChart() {
   );
 }
 
-function HomeScreen({ open }: { open: (screen: Screen) => void }) {
+function HomeScreen({ open, overview }: { open: (screen: Screen) => void; overview: PersonalOverview | null }) {
+  const liveWatchlist = overview?.watchlist ?? [];
   return (
     <>
       <section className="hero">
@@ -169,7 +175,13 @@ function HomeScreen({ open }: { open: (screen: Screen) => void }) {
       <section>
         <SectionHeader title="Watchlist" action={<button className="text-action" onClick={() => open("markets")}>Все активы</button>} />
         <div className="list-panel">
-          {[{ s: "AAPL", n: "Apple", p: "$284.31", c: "+1.18%", up: true }, { s: "NVDA", n: "NVIDIA", p: "$191.44", c: "+2.06%", up: true }, { s: "TSLA", n: "Tesla", p: "$446.10", c: "−0.72%", up: false }].map((item) => (
+          {liveWatchlist.length > 0 ? liveWatchlist.slice(0, 5).map((ticker) => (
+            <button className="asset-row" key={ticker} onClick={() => open("markets")}>
+              <span className="asset-logo">{ticker.slice(0, 1)}</span>
+              <span className="asset-name"><b>{ticker}</b><small>Ваш watchlist</small></span>
+              <span className="asset-price"><b>—</b><Change tone="neutral">Котировка не загружена</Change></span>
+            </button>
+          )) : [{ s: "AAPL", n: "Apple", p: "$284.31", c: "+1.18%", up: true }, { s: "NVDA", n: "NVIDIA", p: "$191.44", c: "+2.06%", up: true }, { s: "TSLA", n: "Tesla", p: "$446.10", c: "−0.72%", up: false }].map((item) => (
             <button className="asset-row" key={item.s} onClick={() => open("markets")}>
               <span className="asset-logo">{item.s.slice(0, 1)}</span>
               <span className="asset-name"><b>{item.s}</b><small>{item.n}</small></span>
@@ -222,7 +234,10 @@ function NewsScreen() {
   return <><div className="filter-row"><button className="active">Для вас</button><button>Рынки</button><button>Watchlist</button><button>Портфель</button></div><div className="event-timeline">{stories.map((story) => <article className="event-card" key={story.title}><div className="timeline-dot" /><div className="news-meta"><span className={`impact impact--${story.tone}`}>{story.impact}</span><span>{story.time}</span></div><h2>{story.title}</h2><p>{story.body}</p><div className="ticker-row">{story.tickers.map(t => <span key={t}>{t}</span>)}<span className="source">Источник · demo</span></div><button className="event-more">Механизм влияния <ChevronRight size={16} /></button></article>)}</div></>;
 }
 
-function PortfolioScreen() {
+function PortfolioScreen({ overview }: { overview: PersonalOverview | null }) {
+  if (overview) {
+    return <><section className="portfolio-total"><span className="eyebrow">ВАШ ПОРТФЕЛЬ</span><h1>{overview.portfolio.length}</h1><p>позиций · данные Neon/Failover storage</p></section><section><SectionHeader title="Позиции" /><div className="list-panel">{overview.portfolio.length === 0 ? <div className="empty-state">Портфель пока пуст</div> : overview.portfolio.map(x => <div className="asset-row" key={x.ticker}><span className="asset-logo">{x.ticker[0]}</span><span className="asset-name"><b>{x.ticker}</b><small>{x.quantity} шт.</small></span><span className="asset-price"><b>${Number(x.avg_price).toFixed(2)}</b><Change tone="neutral">средняя цена</Change></span></div>)}</div></section><section className="panel explainer"><Clock3 size={20}/><div><b>Текущая оценка появится после подключения quotes API</b><p>TRIADA не подставляет среднюю цену вместо рыночной и не показывает выдуманный P&amp;L.</p></div></section></>;
+  }
   return <><section className="portfolio-total"><span className="eyebrow">СТОИМОСТЬ ПОРТФЕЛЯ</span><h1>$24 680.42</h1><Change tone="positive"><TrendingUp size={15} /> +$1 284.10 · 5.49%</Change><p>Демонстрационный портфель</p></section><section className="panel allocation"><SectionHeader title="Распределение" /><div className="allocation-bar"><span style={{ width: '48%' }} /><span style={{ width: '29%' }} /><span style={{ width: '15%' }} /><span style={{ width: '8%' }} /></div><div className="legend"><span><i className="blue" />Технологии 48%</span><span><i className="purple" />ETF 29%</span><span><i className="gold" />Золото 15%</span><span><i className="grey" />Cash 8%</span></div></section><section><SectionHeader title="Позиции" /><div className="list-panel">{[{s:'AAPL',n:'12 акций',p:'$3 411.72',c:'+8.4%',up:true},{s:'NVDA',n:'18 акций',p:'$3 445.92',c:'+12.6%',up:true},{s:'TLT',n:'26 акций',p:'$2 348.84',c:'−2.1%',up:false}].map(x => <div className="asset-row" key={x.s}><span className="asset-logo">{x.s[0]}</span><span className="asset-name"><b>{x.s}</b><small>{x.n}</small></span><span className="asset-price"><b>{x.p}</b><Change tone={x.up?'positive':'negative'}>{x.c}</Change></span></div>)}</div></section><section className="panel risk-card"><div><span className="eyebrow">PORTFOLIO RISK</span><h3>Умеренный</h3><p>Технологии формируют почти половину экспозиции.</p></div><div className="risk-score">58<small>/100</small></div></section></>;
 }
 
@@ -236,8 +251,9 @@ function AnalyticsScreen() {
   return <><section className="panel"><span className="eyebrow">SECTOR HEATMAP</span><div className="heatmap">{sectors.map(s=><div className={`heat heat--${s.c}`} key={s.n}><b>{s.n}</b><span>{s.v}%</span></div>)}</div><div className="data-footnote"><Clock3 size={12}/> Демо-данные интерфейса</div></section><div className="metric-grid">{[['Breadth','68%'],['VIX','14.8'],['Fear & Greed','64'],['Regime','Risk-on']].map(([l,v])=><div className="metric" key={l}><small>{l}</small><strong>{v}</strong></div>)}</div></>;
 }
 
-function AlertsScreen() {
-  return <><button className="primary-button"><Bell size={18}/> Создать алерт</button><div className="list-panel alerts-list">{[{title:'AAPL выше $290',sub:'Цена · Однократно',active:true},{title:'NVDA: резкое изменение',sub:'Smart alert · Всегда',active:true},{title:'Новости по ставке ФРС',sub:'Событие · Высокая важность',active:true}].map(a=><div className="alert-row" key={a.title}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.title}</b><small>{a.sub}</small></span><span className="toggle active" aria-label="Активен" /></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Каждый алерт объясняет причину</b><p>Уведомление придёт в Telegram с источником, временем и условием срабатывания.</p></div></section></>;
+function AlertsScreen({ overview }: { overview: PersonalOverview | null }) {
+  const alerts = overview?.alerts;
+  return <><button className="primary-button"><Bell size={18}/> Создать алерт</button><div className="list-panel alerts-list">{alerts ? (alerts.length === 0 ? <div className="empty-state">Активных алертов нет</div> : alerts.map(a=><div className="alert-row" key={a.id}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.ticker} · {a.alert_type}</b><small>{a.target_price != null ? `${a.direction === 'above' ? 'Выше' : 'Ниже'} $${a.target_price}` : 'Smart alert'}</small></span><span className="toggle active" aria-label="Активен" /></div>)) : [{title:'AAPL выше $290',sub:'Цена · Однократно'},{title:'NVDA: резкое изменение',sub:'Smart alert · Всегда'},{title:'Новости по ставке ФРС',sub:'Событие · Высокая важность'}].map(a=><div className="alert-row" key={a.title}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.title}</b><small>{a.sub}</small></span><span className="toggle active" aria-label="Активен" /></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Каждый алерт объясняет причину</b><p>Уведомление придёт в Telegram с источником, временем и условием срабатывания.</p></div></section></>;
 }
 
 function HistoryScreen() {
@@ -258,6 +274,7 @@ function App() {
   const demoData = true;
   const [screen, setScreen] = useState<Screen>(() => parseLaunchTarget(readLaunchTarget(webApp)));
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const [overview, setOverview] = useState<PersonalOverview | null>(null);
   const [authStatus, setAuthStatus] = useState<"loading" | "ready" | "failed">(
     preview ? "ready" : "loading",
   );
@@ -273,6 +290,12 @@ function App() {
       .then((user) => {
         setSessionUser(user);
         setAuthStatus("ready");
+        getPersonalOverview(webApp.initData, controller.signal)
+          .then(setOverview)
+          .catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === "AbortError") return;
+            setOverview(null);
+          });
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
@@ -300,13 +323,13 @@ function App() {
         <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/><i /></button><button aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
       </header>
       <main className="content">
-        {screen === "home" && <HomeScreen open={open}/>} 
+        {screen === "home" && <HomeScreen open={open} overview={overview}/>}
         {screen === "markets" && <MarketsScreen/>}
         {screen === "news" && <NewsScreen/>}
-        {screen === "portfolio" && <PortfolioScreen/>}
-        {screen === "ai" && <AiScreen open={open}/>} 
+        {screen === "portfolio" && <PortfolioScreen overview={overview}/>}
+        {screen === "ai" && <AiScreen open={open}/>}
         {screen === "analytics" && <AnalyticsScreen/>}
-        {screen === "alerts" && <AlertsScreen/>}
+        {screen === "alerts" && <AlertsScreen overview={overview}/>}
         {screen === "history" && <HistoryScreen/>}
       </main>
       <nav className="bottom-nav" aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary===id?'active':''} onClick={()=>open(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav>

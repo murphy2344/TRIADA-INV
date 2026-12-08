@@ -135,3 +135,9 @@ Telegram posts and bot commands may deep-link to an asset, chart, news event or 
 7. Market Analytics, deeper comparison and desktop adaptation.
 
 The production bot must remain operational throughout this work. New UI surfaces degrade to explicit unavailable states when providers fail; they never fabricate financial data.
+
+### Implemented foundation status
+
+- Telegram HMAC/freshness validation and `/api/miniapp/session` are implemented.
+- `/api/miniapp/overview` exposes bounded read-only portfolio, watchlist and active-alert data for the authenticated Telegram user only.
+- Market quotes, news, AI research and performance views remain demo-only until their verified API contracts are implemented.
