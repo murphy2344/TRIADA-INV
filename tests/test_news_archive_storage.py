@@ -52,15 +52,24 @@ class FakeDatabase:
 class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
     async def test_recent_news_compares_publication_date_to_iso_text(self):
         db = FakeDatabase()
-        db.rows = [("news-1", "Fed decision", "Publisher", "https://example.com/1",
-                    "Summary", "2026-12-08T12:00:00+00:00", 2, '{"subject":"Fed"}', "published")]
+        db.rows = [
+            ("news-en", "Fed decision", "Publisher", "https://example.com/en",
+             "Original summary", "2026-12-08T12:00:00+00:00", 2, '{"subject":"Fed"}', "published"),
+            ("news-ru", "Fed decision", "Publisher", "https://example.com/ru",
+             "Original summary", "2026-12-08T12:00:00+00:00", 2,
+             '{"subject":"Решение ФРС","summary":"Ставка сохранена"}', "published"),
+        ]
         with patch.object(storage.db_compat, "connect", return_value=db):
             items = await storage.get_recent_news()
 
-        self.assertEqual(items[0]["analysis"], {"subject": "Fed"})
+        self.assertEqual([item["id"] for item in items], ["news-ru"])
+        self.assertEqual(items[0]["title"], "Решение ФРС")
+        self.assertEqual(items[0]["summary"], "Ставка сохранена")
+        self.assertEqual(items[0]["url"], "https://example.com/ru")
         sql, params = db.statements[0]
         self.assertIn("published_at >= ?", sql)
         self.assertIn("first_seen_at >= ?", sql)
+        self.assertIn("processing_status = 'published'", sql)
         self.assertEqual(params[0], params[1].isoformat())
         self.assertEqual(params[1].tzinfo, timezone.utc)
 

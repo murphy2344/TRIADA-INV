@@ -805,8 +805,9 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
 
 @failover.operation("news_items", write=False)
 async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
-    """Return recent archived stories, including their persisted AI analysis."""
+    """Return recent published stories with the bot's Russian editorial text."""
     import json
+    import re
     from datetime import datetime, timedelta, timezone
 
     safe_limit = max(1, min(int(limit), 100))
@@ -818,11 +819,12 @@ async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
         async with db.execute(
             "SELECT news_id, title, source, url, summary, published_at, "
             "source_count, analysis_json, processing_status "
-            "FROM news_items WHERE published_at >= ? "
-            "OR (COALESCE(published_at, '') = '' AND first_seen_at >= ?) "
+            "FROM news_items WHERE processing_status = 'published' "
+            "AND analysis_json IS NOT NULL AND (published_at >= ? "
+            "OR (COALESCE(published_at, '') = '' AND first_seen_at >= ?)) "
             "ORDER BY CASE WHEN published_at IS NULL OR published_at = '' THEN 1 ELSE 0 END, "
             "published_at DESC, last_seen_at DESC LIMIT ?",
-            (cutoff.isoformat(), cutoff, safe_limit),
+            (cutoff.isoformat(), cutoff, safe_limit * 3),
         ) as cursor:
             rows = await cursor.fetchall()
     result = []
@@ -831,11 +833,21 @@ async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
             analysis = json.loads(row[7]) if row[7] else None
         except (TypeError, ValueError):
             analysis = None
+        if not isinstance(analysis, dict):
+            continue
+        title = analysis.get("headline_ru") or analysis.get("subject")
+        summary = analysis.get("summary_ru") or analysis.get("summary")
+        if not isinstance(title, str) or not re.search(r"[А-Яа-яЁё]{3,}", title):
+            continue
+        if not isinstance(summary, str) or not re.search(r"[А-Яа-яЁё]{3,}", summary):
+            summary = ""
         result.append({
-            "id": row[0], "title": row[1] or "", "source": row[2] or "",
-            "url": row[3] or "", "summary": row[4] or "",
+            "id": row[0], "title": title.strip(), "source": row[2] or "",
+            "url": row[3] or "", "summary": summary.strip(),
             "published_at": str(row[5] or ""), "source_count": int(row[6] or 1),
-            "analysis": analysis if isinstance(analysis, dict) else None,
+            "analysis": analysis,
             "status": row[8] or "collected",
         })
+        if len(result) == safe_limit:
+            break
     return result
