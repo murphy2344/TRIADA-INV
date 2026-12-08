@@ -219,6 +219,92 @@ class MiniAppAuthTests(unittest.TestCase):
             {"ok": False, "error": "data_temporarily_unavailable"},
         )
 
+    def test_market_combines_defaults_with_authenticated_users_symbols(self):
+        async def portfolio(user_id):
+            self.assertEqual(user_id, 42)
+            return [{"ticker": "AAPL", "quantity": 1, "avg_price": 100}]
+
+        async def watchlist(user_id):
+            self.assertEqual(user_id, 42)
+            return ["NVDA"]
+
+        async def quotes(symbols, period):
+            self.assertEqual(period, "1mo")
+            self.assertIn("AAPL", symbols)
+            self.assertIn("NVDA", symbols)
+            return [{"symbol": "AAPL", "price": 200.0, "change_pct": 1.0, "history": [198, 200]}]
+
+        with (
+            patch("modules.miniapp_auth.time.time", return_value=NOW),
+            patch("modules.miniapp_api.storage.get_portfolio", portfolio),
+            patch("modules.miniapp_api.storage.get_watchlist", watchlist),
+            patch("modules.miniapp_api.miniapp_market.quotes", quotes),
+        ):
+            response = self.app().test_client().get(
+                "/api/miniapp/market?period=1mo&symbols=MSFT",
+                headers={"X-Telegram-Init-Data": signed_init_data()},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["quotes"][0]["price"], 200.0)
+
+    def test_news_and_track_record_use_persisted_storage(self):
+        async def news(**_kwargs):
+            return [{"id": "n1", "title": "Saved news", "analysis": {"impact_level": "high"}}]
+
+        async def stats(**_kwargs):
+            return {"total": 2, "correct": 1, "accuracy_pct": 50, "avg_pnl": 0, "recorded": 3, "pending": 1}
+
+        async def categories(**_kwargs):
+            return [{"category": "macro", "count": 2, "correct": 1, "accuracy_pct": 50, "avg_pnl": 0}]
+
+        async def records(**_kwargs):
+            return [{"id": 7, "ticker": "SPY", "checked": True, "correct": True}]
+
+        headers = {"X-Telegram-Init-Data": signed_init_data()}
+        with (
+            patch("modules.miniapp_auth.time.time", return_value=NOW),
+            patch("modules.miniapp_api.storage.get_recent_news", news),
+            patch("modules.miniapp_api.storage.get_accuracy_stats", stats),
+            patch("modules.miniapp_api.storage.get_track_record_by_category", categories),
+            patch("modules.miniapp_api.storage.get_recent_recommendations", records),
+        ):
+            client = self.app().test_client()
+            news_response = client.get("/api/miniapp/news", headers=headers)
+            track_response = client.get("/api/miniapp/track-record", headers=headers)
+
+        self.assertEqual(news_response.status_code, 200)
+        self.assertEqual(news_response.get_json()["stories"][0]["title"], "Saved news")
+        self.assertEqual(track_response.status_code, 200)
+        self.assertEqual(track_response.get_json()["records"][0]["id"], 7)
+
+    def test_alert_create_and_delete_are_scoped_to_verified_user(self):
+        calls = []
+
+        async def add(user_id, ticker, target, direction):
+            calls.append(("add", user_id, ticker, target, direction))
+
+        async def delete(user_id, alert_id):
+            calls.append(("delete", user_id, alert_id))
+
+        async def alerts(user_id):
+            return [{"id": 9, "ticker": "AAPL", "alert_type": "price", "target_price": 250, "direction": "above", "params": {}}] if len(calls) == 1 else []
+
+        headers = {"X-Telegram-Init-Data": signed_init_data()}
+        with (
+            patch("modules.miniapp_auth.time.time", return_value=NOW),
+            patch("modules.miniapp_api.storage.add_alert", add),
+            patch("modules.miniapp_api.storage.delete_alert", delete),
+            patch("modules.miniapp_api.storage.get_user_alerts", alerts),
+        ):
+            client = self.app().test_client()
+            created = client.post("/api/miniapp/alerts", headers=headers, json={"ticker": "aapl", "target_price": 250, "direction": "above"})
+            deleted = client.delete("/api/miniapp/alerts/9", headers=headers)
+
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(calls, [("add", 42, "AAPL", 250.0, "above"), ("delete", 42, 9)])
+
 
 if __name__ == "__main__":
     unittest.main()

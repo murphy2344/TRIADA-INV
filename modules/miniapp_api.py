@@ -17,7 +17,7 @@ from modules.miniapp_auth import (
     public_user,
     validate_telegram_init_data,
 )
-from modules import storage
+from modules import miniapp_market, storage
 
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
                 response.headers["Access-Control-Allow-Headers"] = (
                     "X-Telegram-Init-Data, Content-Type"
                 )
-                response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
                 response.headers.add("Vary", "Origin")
         return response
 
@@ -89,6 +89,138 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             }
         ), 200
 
+    @app.get("/api/miniapp/market")
+    def miniapp_market_overview():
+        try:
+            user = _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        try:
+            portfolio, watchlist = asyncio.run(_load_market_symbols(user["id"]))
+        except Exception:
+            logger.exception("Mini App market watchlist read failed")
+            portfolio, watchlist = [], []
+        requested = request.args.get("symbols", "").split(",")
+        symbols = ["^GSPC", "^IXIC", "BTC-USD"]
+        symbols.extend(str(item.get("ticker") or "") for item in portfolio)
+        symbols.extend(watchlist)
+        symbols.extend(requested)
+        try:
+            data = asyncio.run(miniapp_market.quotes(symbols, request.args.get("period", "5d")))
+        except Exception:
+            logger.exception("Mini App market quote fetch failed")
+            return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "quotes": data}), 200
+
+    @app.get("/api/miniapp/asset/<path:ticker>")
+    def miniapp_asset(ticker: str):
+        try:
+            _verified_user(bot_token)
+            data = miniapp_market.asset(ticker, request.args.get("period", "1mo"))
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_ticker"}), 400
+        except Exception:
+            logger.exception("Mini App asset fetch failed")
+            return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        if not data:
+            return jsonify({"ok": False, "error": "quote_unavailable"}), 404
+        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "asset": data}), 200
+
+    @app.get("/api/miniapp/news")
+    def miniapp_news():
+        try:
+            _verified_user(bot_token)
+            stories = asyncio.run(storage.get_recent_news(limit=50, hours=96))
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception:
+            logger.exception("Mini App recent news read failed")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories}), 200
+
+    @app.get("/api/miniapp/analytics")
+    def miniapp_analytics():
+        try:
+            _verified_user(bot_token)
+            data = asyncio.run(miniapp_market.sectors())
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception:
+            logger.exception("Mini App sector analytics fetch failed")
+            return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "sectors": data}), 200
+
+    @app.get("/api/miniapp/track-record")
+    def miniapp_track_record():
+        try:
+            _verified_user(bot_token)
+            stats, categories, records = asyncio.run(_load_track_record())
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception:
+            logger.exception("Mini App Track Record read failed")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({
+            "ok": True, "as_of": miniapp_market.timestamp(), "stats": stats,
+            "categories": categories, "records": records,
+        }), 200
+
+    @app.post("/api/miniapp/research")
+    def miniapp_research():
+        try:
+            user = _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        payload = request.get_json(silent=True) or {}
+        query = str(payload.get("query") or "").strip()
+        if not query or len(query) > 500:
+            return jsonify({"ok": False, "error": "invalid_research_query"}), 400
+        try:
+            portfolio, watchlist = asyncio.run(_load_market_symbols(user["id"]))
+            result = asyncio.run(miniapp_market.research(portfolio, watchlist))
+        except Exception:
+            logger.exception("Mini App research failed")
+            return jsonify({"ok": False, "error": "research_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "query": query, **result}), 200
+
+    @app.post("/api/miniapp/alerts")
+    def miniapp_create_alert():
+        try:
+            user = _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        payload = request.get_json(silent=True) or {}
+        try:
+            ticker = miniapp_market.normalize_ticker(payload.get("ticker", ""))
+            target = float(payload.get("target_price"))
+            direction = str(payload.get("direction") or "above").lower()
+            if not (0 < target < 1_000_000_000) or direction not in {"above", "below"}:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "invalid_alert"}), 400
+        try:
+            asyncio.run(storage.add_alert(user["id"], ticker, target, direction))
+            alerts = asyncio.run(storage.get_user_alerts(user["id"]))
+        except Exception:
+            logger.exception("Mini App alert create failed")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "alerts": _bounded(alerts, key="id")}), 201
+
+    @app.delete("/api/miniapp/alerts/<int:alert_id>")
+    def miniapp_delete_alert(alert_id: int):
+        try:
+            user = _verified_user(bot_token)
+            asyncio.run(storage.delete_alert(user["id"], alert_id))
+            alerts = asyncio.run(storage.get_user_alerts(user["id"]))
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception:
+            logger.exception("Mini App alert delete failed")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "alerts": _bounded(alerts, key="id")}), 200
+
 
 def _verified_user(bot_token: Callable[[], str]) -> dict[str, Any]:
     return validate_telegram_init_data(
@@ -108,6 +240,18 @@ async def _load_personal_data(user_id: int):
         storage.get_portfolio(user_id),
         storage.get_watchlist(user_id),
         storage.get_user_alerts(user_id),
+    )
+
+
+async def _load_market_symbols(user_id: int):
+    return await asyncio.gather(storage.get_portfolio(user_id), storage.get_watchlist(user_id))
+
+
+async def _load_track_record():
+    return await asyncio.gather(
+        storage.get_accuracy_stats(days=30),
+        storage.get_track_record_by_category(days=30),
+        storage.get_recent_recommendations(days=30, limit=100),
     )
 
 

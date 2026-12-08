@@ -42,6 +42,84 @@ export interface PersonalOverview {
   truncated: { portfolio: boolean; watchlist: boolean; alerts: boolean };
 }
 
+export interface LiveQuote {
+  symbol: string;
+  price: number;
+  change_pct: number | null;
+  history: number[];
+}
+
+export interface AssetDetail extends LiveQuote {
+  name: string;
+  exchange: string;
+  currency: string;
+  market_cap: number | null;
+  trailing_pe: number | null;
+  forward_pe: number | null;
+  fifty_two_week_low: number | null;
+  fifty_two_week_high: number | null;
+  volume: number | null;
+  sector: string;
+  industry: string;
+  beta: number | null;
+  recommendation: string;
+  target_mean_price: number | null;
+}
+
+export interface NewsStory {
+  id: string;
+  title: string;
+  source: string;
+  url: string;
+  summary: string;
+  published_at: string;
+  source_count: number;
+  status: string;
+  analysis?: Record<string, unknown> | null;
+}
+
+export interface SectorPerformance {
+  symbol: string;
+  name: string;
+  price: number;
+  change_pct: number;
+  week_change_pct?: number | null;
+}
+
+export interface TrackRecordItem {
+  id: number;
+  ticker: string;
+  subject: string;
+  recommendation: string;
+  price_at_post?: number | null;
+  price_after?: number | null;
+  pnl_percent?: number | null;
+  max_drawdown_percent?: number | null;
+  checked: boolean;
+  correct?: boolean | null;
+  confidence?: number | null;
+  source: string;
+  horizon_hours?: number | null;
+  posted_at: string;
+  category: string;
+}
+
+export interface TrackRecordData {
+  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number };
+  categories: Array<{ category: string; count: number; correct: number; accuracy_pct: number; avg_pnl: number }>;
+  records: TrackRecordItem[];
+}
+
+async function apiRequest<T>(path: string, initData: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("X-Telegram-Init-Data", initData);
+  if (init.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(apiUrl(path), { ...init, headers, credentials: "same-origin" });
+  const payload = await response.json() as T & { ok?: boolean; error?: string };
+  if (!response.ok || payload.ok === false) throw new Error(payload.error ?? "miniapp_request_failed");
+  return payload;
+}
+
 export async function createSession(
   initData: string,
   signal?: AbortSignal,
@@ -76,4 +154,38 @@ export async function getPersonalOverview(
     throw new Error(payload.error ?? "miniapp_overview_failed");
   }
   return payload;
+}
+
+export async function getMarket(initData: string, symbols: string[] = [], period = "5d", signal?: AbortSignal) {
+  const params = new URLSearchParams({ period });
+  if (symbols.length) params.set("symbols", symbols.join(","));
+  return apiRequest<{ ok: true; as_of: string; quotes: LiveQuote[] }>(`/api/miniapp/market?${params}`, initData, { signal });
+}
+
+export async function getAsset(initData: string, ticker: string, period = "1mo", signal?: AbortSignal) {
+  return apiRequest<{ ok: true; as_of: string; asset: AssetDetail }>(`/api/miniapp/asset/${encodeURIComponent(ticker)}?period=${encodeURIComponent(period)}`, initData, { signal });
+}
+
+export async function getNews(initData: string, signal?: AbortSignal) {
+  return apiRequest<{ ok: true; as_of: string; stories: NewsStory[] }>("/api/miniapp/news", initData, { signal });
+}
+
+export async function getAnalytics(initData: string, signal?: AbortSignal) {
+  return apiRequest<{ ok: true; as_of: string; sectors: SectorPerformance[] }>("/api/miniapp/analytics", initData, { signal });
+}
+
+export async function getTrackRecord(initData: string, signal?: AbortSignal) {
+  return apiRequest<{ ok: true; as_of: string } & TrackRecordData>("/api/miniapp/track-record", initData, { signal });
+}
+
+export async function runResearch(initData: string, query: string, signal?: AbortSignal) {
+  return apiRequest<{ ok: true; as_of: string; query: string; ideas?: Array<Record<string, unknown>>; analyzed?: number; error?: string }>("/api/miniapp/research", initData, { method: "POST", body: JSON.stringify({ query }), signal });
+}
+
+export async function createAlert(initData: string, ticker: string, targetPrice: number, direction: "above" | "below") {
+  return apiRequest<{ ok: true; alerts: UserAlert[] }>("/api/miniapp/alerts", initData, { method: "POST", body: JSON.stringify({ ticker, target_price: targetPrice, direction }) });
+}
+
+export async function deleteAlert(initData: string, alertId: number) {
+  return apiRequest<{ ok: true; alerts: UserAlert[] }>(`/api/miniapp/alerts/${alertId}`, initData, { method: "DELETE" });
 }

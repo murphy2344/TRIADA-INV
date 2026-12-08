@@ -2,6 +2,20 @@
 
 Status: foundation specification. This document consolidates the product decisions already recorded in the project documentation and prior TRIADA discussions. It does not claim that every surface below is deployed.
 
+## Production data contract (Phase 2)
+
+| Surface | Authoritative source | Failure behaviour |
+|---|---|---|
+| Portfolio, watchlist, alerts | Shared Neon PostgreSQL used by the Telegram bot; bounded Upstash Redis failover | Show unavailable/partial state, never substitute demo values |
+| News Intelligence | `news_items` archive from the Telegram-group pipeline, including persisted AI analysis | Empty state when no recent archived story is available |
+| Track Record | `recommendations` table, checked results only in accuracy | Pending records remain visible but are excluded from accuracy |
+| Quotes and charts | Existing Yahoo → Finnhub → Twelve Data provider adapters, cached and request-bounded | Explicit `quote_unavailable`; no previous-close or average-price substitution |
+| Sector analytics | Existing sector ETF adapters, cached for 15 minutes | Explicit unavailable state |
+| AI Lab research | Existing personalized technical research over the authenticated user's portfolio/watchlist | Ten-minute cache and provider failure state |
+
+All personalized routes derive the user ID exclusively from verified Telegram `initData`.
+The production interface does not display demo figures; `?preview=1` remains a deliberate UI-only preview.
+
 ## Product role
 
 TRIADA-INV is a financial-intelligence terminal opened inside Telegram. The bot remains the command, notification and quick-answer surface. The Mini App is the visual workspace for charts, research, comparisons, portfolios and history. It is not a separate consumer website or downloadable application.
