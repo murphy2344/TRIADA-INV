@@ -10,7 +10,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from modules import charting, sector_performance, trade_ideas
+from modules import charting
 
 
 _CACHE: dict[str, tuple[float, Any]] = {}
@@ -129,6 +129,11 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
 
 async def sectors() -> list[dict[str, Any]]:
     def load():
+        # Keep the lightweight Mini App API importable in health checks and the
+        # offline test environment. The analytics dependency is only needed
+        # when this endpoint is actually requested.
+        from modules import sector_performance
+
         return asyncio.run(sector_performance.fetch_all_sectors())
     return await asyncio.to_thread(_cached, "sectors", 900, load)
 
@@ -137,6 +142,11 @@ async def research(portfolio: list[dict], watchlist: list[str]) -> dict[str, Any
     tickers = [str(item.get("ticker") or "") for item in portfolio]
     cache_key = "research:" + ",".join(sorted(set(tickers + watchlist))[:10])
     def load():
+        # trade_ideas pulls in the heavier numerical stack. Loading it on
+        # demand saves startup memory on Render and avoids coupling auth-only
+        # API tests to optional market-analysis packages.
+        from modules import trade_ideas
+
         return asyncio.run(trade_ideas.generate_trade_ideas(tickers, watchlist))
     return await asyncio.to_thread(_cached, cache_key, 600, load)
 
