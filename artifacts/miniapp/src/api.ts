@@ -46,6 +46,7 @@ export interface LiveQuote {
   symbol: string;
   price: number;
   change_pct: number | null;
+  day_change_pct?: number | null;
   history: number[];
 }
 

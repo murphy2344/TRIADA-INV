@@ -807,17 +807,22 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
 async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
     """Return recent archived stories, including their persisted AI analysis."""
     import json
+    from datetime import datetime, timedelta, timezone
+
     safe_limit = max(1, min(int(limit), 100))
     safe_hours = max(1, min(int(hours), 24 * 14))
+    # The archive stores publication dates as ISO text in both backends.
+    # Undated stories are recent only if they were first collected recently.
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=safe_hours)).replace(microsecond=0)
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT news_id, title, source, url, summary, published_at, "
             "source_count, analysis_json, processing_status "
-            "FROM news_items WHERE (published_at IS NULL OR published_at = '' "
-            "OR published_at >= datetime('now', ? || ' hours')) "
+            "FROM news_items WHERE published_at >= ? "
+            "OR (COALESCE(published_at, '') = '' AND first_seen_at >= ?) "
             "ORDER BY CASE WHEN published_at IS NULL OR published_at = '' THEN 1 ELSE 0 END, "
             "published_at DESC, last_seen_at DESC LIMIT ?",
-            (f"-{safe_hours}", safe_limit),
+            (cutoff.isoformat(), cutoff, safe_limit),
         ) as cursor:
             rows = await cursor.fetchall()
     result = []

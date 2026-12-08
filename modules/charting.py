@@ -664,7 +664,7 @@ def _valid_quote_price(value) -> float | None:
     return price if math.isfinite(price) and price > 0 else None
 
 
-def _fetch_finnhub_price(ticker: str) -> float | None:
+def _fetch_finnhub_quote(ticker: str) -> tuple[float, float | None] | None:
     if not FINNHUB_API_KEY:
         return None
     try:
@@ -679,13 +679,22 @@ def _fetch_finnhub_price(ticker: str) -> float | None:
             return None
         # Finnhub's c is the latest price; pc is the previous close and is
         # intentionally not used as an entry price when the live quote is absent.
-        return _valid_quote_price(payload.get("c"))
+        price = _valid_quote_price(payload.get("c"))
+        previous = _valid_quote_price(payload.get("pc"))
+        if price is None:
+            return None
+        return price, ((price / previous - 1) * 100 if previous is not None else None)
     except Exception as exc:
         logger.warning("Finnhub quote fallback failed for %s: %s", ticker, type(exc).__name__)
         return None
 
 
-def _fetch_twelve_data_price(ticker: str) -> float | None:
+def _fetch_finnhub_price(ticker: str) -> float | None:
+    quote = _fetch_finnhub_quote(ticker)
+    return quote[0] if quote else None
+
+
+def _fetch_twelve_data_quote(ticker: str) -> tuple[float, float | None] | None:
     if not TWELVE_DATA_API_KEY:
         return None
     try:
@@ -703,10 +712,19 @@ def _fetch_twelve_data_price(ticker: str) -> float | None:
             return None
         # Do not substitute previous_close: Track Record needs an actual
         # latest/last price, not a stale value from a prior session.
-        return _valid_quote_price(payload.get("close") or payload.get("price"))
+        price = _valid_quote_price(payload.get("close") or payload.get("price"))
+        previous = _valid_quote_price(payload.get("previous_close"))
+        if price is None:
+            return None
+        return price, ((price / previous - 1) * 100 if previous is not None else None)
     except Exception as exc:
         logger.warning("Twelve Data quote fallback failed for %s: %s", ticker, type(exc).__name__)
         return None
+
+
+def _fetch_twelve_data_price(ticker: str) -> float | None:
+    quote = _fetch_twelve_data_quote(ticker)
+    return quote[0] if quote else None
 
 
 def _fetch_fallback_price(ticker: str) -> float | None:
@@ -790,7 +808,7 @@ def get_price_metrics(
         return None
 
 
-def get_sparkline_data(ticker_raw: str, period: str = "5d") -> dict | None:
+def get_sparkline_data(ticker_raw: str, period: str = "5d", *, interval: str = "1h") -> dict | None:
     """Данные для мини-графика (sparkline) через общий Yahoo cooldown."""
     ticker = resolve_ticker(ticker_raw)
     if not ticker:
@@ -799,7 +817,7 @@ def get_sparkline_data(ticker_raw: str, period: str = "5d") -> dict | None:
         # Route this request through the same cooldown used by price tracking.
         # yf.download() bypasses the shared guard and can keep hitting Yahoo
         # while its crumb endpoint is rate-limited.
-        data = _fetch_yfinance_history(ticker, period=period, interval="1h")
+        data = _fetch_yfinance_history(ticker, period=period, interval=interval)
         if data is None or data.empty:
             return None
         close = data["Close"] if "Close" in data.columns else data.iloc[:, 0]
