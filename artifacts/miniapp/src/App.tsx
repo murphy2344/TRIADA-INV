@@ -23,6 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
+import triadaLogo from "./triada-logo.jpeg";
 import {
   createSession,
   createAlert,
@@ -89,7 +90,7 @@ function parseLaunchTarget(target: string | null): Screen {
 }
 
 function TriangleLogo() {
-  return <span className="triangle-logo" aria-label="TRIADA" />;
+  return <span className="triangle-logo"><img src={triadaLogo} alt="TRIADA INVESTING" /></span>;
 }
 
 function Change({ tone, children }: { tone: Tone; children: ReactNode }) {
@@ -150,9 +151,10 @@ const toneFor = (value: number | null | undefined): Tone => value == null ? "neu
 
 function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset }: { open: (screen: Screen) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[]; stories: NewsStory[]; preview: boolean; selectAsset: (ticker: string) => void }) {
   const liveWatchlist = overview?.watchlist ?? [];
-  const visibleQuotes = liveQuotes.length ? liveQuotes.slice(0, 5) : preview ? quotes.map(q => ({ symbol: q.symbol, price: Number(q.price.replace(/[^0-9.]/g, "")), change_pct: Number(q.change.replace(/[^0-9.-]/g, "")), history: [] })) : [];
+  const visibleQuotes: LiveQuote[] = liveQuotes.length ? liveQuotes.slice(0, 5) : preview ? quotes.map(q => ({ symbol: q.symbol, price: Number(q.price.replace(/[^0-9.]/g, "")), change_pct: Number(q.change.replace("−", "-").replace("%", "")), history: [] })) : [];
   const lead = visibleQuotes[0];
-  const averageChange = visibleQuotes.length ? visibleQuotes.reduce((sum, item) => sum + (item.change_pct ?? 0), 0) / visibleQuotes.length : null;
+  const periodChanges = visibleQuotes.flatMap(item => item.change_pct == null ? [] : [item.change_pct]);
+  const averageChange = periodChanges.length ? periodChanges.reduce((sum, value) => sum + value, 0) / periodChanges.length : null;
   const leadStory = stories[0];
   return (
     <>
@@ -168,10 +170,10 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
       <div className="quote-strip">
         {visibleQuotes.map((quote) => (
           <button className="quote-card" key={quote.symbol} onClick={() => selectAsset(quote.symbol)}>
-            <div className="quote-top"><span className="symbol">{quote.symbol}</span><Change tone={toneFor(quote.change_pct)}>{fmtChange(quote.change_pct)}</Change></div>
+            <div className="quote-top"><span className="symbol">{quote.symbol}</span><Change tone={toneFor(quote.change_pct ?? quote.day_change_pct)}>{fmtChange(quote.change_pct ?? quote.day_change_pct)}</Change></div>
             <strong>{fmtPrice(quote.price)}</strong>
-            <small>Последняя доступная котировка</small>
-            <Sparkline negative={(quote.change_pct ?? 0) < 0} />
+            <small>{quote.symbol === "SPY" ? "ETF на S&P 500" : quote.symbol === "QQQ" ? "ETF на Nasdaq-100" : "Последняя котировка"}{quote.change_pct == null && quote.day_change_pct != null ? " · за день" : ""}</small>
+            {preview && <Sparkline negative={(quote.change_pct ?? 0) < 0} />}
           </button>
         ))}
         {!visibleQuotes.length && <div className="empty-state">Провайдер котировок временно недоступен. TRIADA не подставляет демо-цены.</div>}
@@ -192,7 +194,7 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
           <div className="agent-line"><span>ATHENA</span><span className="confidence">Расчёт по котировкам</span></div>
           <h3>{averageChange == null ? "Сигнал пока не рассчитан" : averageChange >= .3 ? "Позитивный краткосрочный импульс" : averageChange <= -.3 ? "Повышенное давление продавцов" : "Смешанный рыночный режим"}</h3>
           <p>Вывод строится только по доступным фактическим изменениям. Это не инвестиционная рекомендация.</p>
-          <div className="signal-row"><span>Среднее изменение <b>{fmtChange(averageChange)}</b></span><span>Активов <b>{visibleQuotes.length}</b></span></div>
+          <div className="signal-row"><span>Среднее изменение <b>{fmtChange(averageChange)}</b></span><span>Активов <b>{periodChanges.length}</b></span></div>
         </div>
       </section>
 
@@ -327,6 +329,8 @@ function App() {
   const [liveQuotes, setLiveQuotes] = useState<LiveQuote[]>([]);
   const [stories, setStories] = useState<NewsStory[]>([]);
   const [trackRecord, setTrackRecord] = useState<TrackRecordData | null>(null);
+  const [newsStatus, setNewsStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [newsRevision, setNewsRevision] = useState(0);
   const [sectors, setSectors] = useState<SectorPerformance[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [selectedTicker, setSelectedTicker] = useState("AAPL");
@@ -351,7 +355,6 @@ function App() {
         Promise.allSettled([
           getPersonalOverview(webApp.initData, controller.signal).then(setOverview),
           getMarket(webApp.initData, [], "5d", controller.signal).then(result => setLiveQuotes(result.quotes)),
-          getNews(webApp.initData, controller.signal).then(result => setStories(result.stories)),
           getTrackRecord(webApp.initData, controller.signal).then(result => setTrackRecord({ stats: result.stats, categories: result.categories, records: result.records })),
         ]).catch(() => undefined);
       })
@@ -363,13 +366,27 @@ function App() {
   }, [preview, webApp]);
 
   useEffect(() => {
+    if (preview || authStatus !== "ready") return;
+    const controller = new AbortController();
+    setNewsStatus("loading");
+    getNews(initData, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setStories(result.stories);
+      setNewsStatus("ready");
+    }).catch(() => {
+      if (!controller.signal.aborted) setNewsStatus("error");
+    });
+    return () => controller.abort();
+  }, [authStatus, initData, newsRevision, preview]);
+
+  useEffect(() => {
     if (preview || authStatus !== "ready" || screen !== "markets") return;
     const controller = new AbortController();
     setAssetLoading(true);
     getAsset(initData, selectedTicker, assetPeriod, controller.signal)
-      .then(result => setAsset(result.asset))
-      .catch(error => { if (!(error instanceof DOMException && error.name === "AbortError")) setAsset(null); })
-      .finally(() => setAssetLoading(false));
+      .then(result => { if (!controller.signal.aborted) setAsset(result.asset); })
+      .catch(() => { if (!controller.signal.aborted) setAsset(null); })
+      .finally(() => { if (!controller.signal.aborted) setAssetLoading(false); });
     return () => controller.abort();
   }, [assetPeriod, authStatus, initData, preview, screen, selectedTicker]);
 
@@ -401,15 +418,18 @@ function App() {
     <div className="app-shell">
       {demoData && <div className="demo-banner">ДЕМО-РЕЖИМ · ЦИФРЫ НЕ ЯВЛЯЮТСЯ РЫНОЧНЫМИ ДАННЫМИ</div>}
       <header className="topbar">
-        <button className="brand" onClick={() => open("home")}><TriangleLogo/><span>TRIADA<small>INV</small></span></button>
+        <button className="brand" onClick={() => open("home")}><TriangleLogo/></button>
         <span className="screen-title">{screenTitles[screen]}</span>
         <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
       </header>
       <main className="content">
         {screen === "home" && <HomeScreen open={open} overview={overview} liveQuotes={liveQuotes} stories={stories} preview={preview} selectAsset={selectAsset}/>}
         {screen === "markets" && <MarketsScreen asset={asset ?? previewAsset} ticker={selectedTicker} period={assetPeriod} loading={assetLoading} onSearch={selectAsset} onPeriod={setAssetPeriod} openAlerts={() => open("alerts")}/>}
-        {screen === "news" && <NewsScreen stories={stories} overview={overview}/>}
-        {screen === "portfolio" && <PortfolioScreen overview={overview} liveQuotes={liveQuotes}/>}
+        {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={overview}/> :
+          <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
+            Не удалось загрузить новости. <button className="text-action" onClick={() => setNewsRevision(value => value + 1)}>Повторить</button>
+          </>}</div>)}
+        {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} liveQuotes={liveQuotes}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
         {screen === "analytics" && <AnalyticsScreen sectors={sectors} loading={analyticsLoading}/>}
         {screen === "alerts" && <AlertsScreen overview={overview} initData={initData} preview={preview} onAlerts={updateAlerts}/>}
