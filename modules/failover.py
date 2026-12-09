@@ -163,10 +163,21 @@ def row_map(image, table):
     return {row[offset]: row for row in image["rows"]}
 
 
+def upgrade_checkpoint(table, image):
+    """Project legacy recommendations into the additive evaluation schema."""
+    columns = image["columns"]
+    if table == "recommendations" and "evaluated_at" not in columns:
+        return {**image, "columns": [*columns, "evaluated_at"],
+                "rows": [[*row, None] for row in image["rows"]]}
+    return image
+
+
 async def apply_changes(pg, table, base, work):
     # Column names come only from the actual PostgreSQL schema.
     cur = await pg.execute(f"SELECT * FROM {table} LIMIT 0")
     columns = [d.name for d in cur.description]
+    base = upgrade_checkpoint(table, base)
+    work = upgrade_checkpoint(table, work)
     if columns != base["columns"] or columns != work["columns"]:
         raise Conflict("Checkpoint schema differs from PostgreSQL")
     old, new = row_map(base, table), row_map(work, table)
@@ -256,7 +267,7 @@ async def offline(table, fn, args, kwargs, write, ident, fingerprint):
     token, phase, base, work = await fields(table, "token", "phase", "base", "work")
     if phase not in {"clean", "dirty"}:
         raise BackupUnavailable("No writable checkpoint: " + str(phase))
-    image = unpack(work if phase == "dirty" else base)
+    image = upgrade_checkpoint(table, unpack(work if phase == "dirty" else base))
     if ident and ident in image["seen"]:
         if image["seen"][ident] != fingerprint:
             raise Conflict("Operation identifier reused")
