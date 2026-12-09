@@ -67,12 +67,12 @@ def quote(ticker_raw: str, period: str = "5d") -> dict[str, Any] | None:
             latest = _latest_quote(ticker)
             if latest is None:
                 return None
-            price, day_change = latest
+            price, day_change, observed_at, provider = latest
             return {
                 "symbol": ticker, "price": price,
                 "change_pct": day_change if period == "1d" else None,
                 "day_change_pct": day_change, "history": [],
-                "source": "Finnhub / Twelve Data",
+                "source": provider, "observed_at": observed_at,
             }
         if len(values) > 240:
             values = [values[index * (len(values) - 1) // 239] for index in range(240)]
@@ -88,11 +88,18 @@ def quote(ticker_raw: str, period: str = "5d") -> dict[str, Any] | None:
     return _cached(f"quote:{ticker}:{period}", 180, load)
 
 
-def _latest_quote(ticker: str) -> tuple[float, float | None] | None:
-    return _cached(
-        f"latest:{ticker}", 180,
-        lambda: charting._fetch_finnhub_quote(ticker) or charting._fetch_twelve_data_quote(ticker),
-    )
+def _latest_quote(ticker: str):
+    def load():
+        for provider, fetch in (
+            ("Finnhub", charting._fetch_finnhub_quote),
+            ("Twelve Data", charting._fetch_twelve_data_quote),
+        ):
+            quote = fetch(ticker)
+            if quote:
+                return (*quote, provider)
+        return None
+
+    return _cached(f"latest:{ticker}", 180, load)
 
 
 async def quotes(symbols: list[str], period: str = "5d") -> list[dict[str, Any]]:
@@ -152,9 +159,9 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             fallback = _latest_quote(ticker)
             if not fallback:
                 return None
-            price, change = fallback
+            price, change, observed_at, provider = fallback
             current = {"symbol": ticker, "price": price, "change_pct": None,
-                       "day_change_pct": change, "history": [], "source": "Finnhub / Twelve Data"}
+                       "day_change_pct": change, "history": [], "source": provider, "observed_at": observed_at}
         info = _cached(f"asset-info:{ticker}", 900, lambda: charting._fetch_yfinance_info(ticker)) or {}
         return {
             **current,
@@ -199,10 +206,10 @@ async def sectors() -> list[dict[str, Any]]:
                 continue
             latest = await asyncio.to_thread(_latest_quote, ticker)
             if latest and latest[1] is not None:
-                price, daily_change = latest
+                price, daily_change, observed_at, _ = latest
                 results.append({
                     "symbol": ticker, "name": name, "price": price,
-                    "change_pct": daily_change, "week_change_pct": None,
+                    "change_pct": daily_change, "week_change_pct": None, "observed_at": observed_at,
                 })
         return sorted(results, key=lambda item: item["change_pct"], reverse=True)
 

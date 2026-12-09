@@ -58,8 +58,8 @@ def _translate(sql: str, params: tuple[Any, ...] | None) -> tuple[str, tuple[Any
         "(CURRENT_TIMESTAMP + (%s::text || ' days')::interval)", query, flags=re.I
     )
     query = re.sub(
-        r"datetime\(\s*posted_at\s*,\s*'\+'\s*\|\|\s*COALESCE\(horizon_hours,\s*24\)\s*\|\|\s*' hours'\s*\)",
-        "(posted_at + COALESCE(horizon_hours, 24) * INTERVAL '1 hour')", query, flags=re.I
+        r"datetime\(\s*(?P<anchor>posted_at|COALESCE\(entry_time, posted_at\))\s*,\s*'\+'\s*\|\|\s*COALESCE\(horizon_hours,\s*24\)\s*\|\|\s*' hours'\s*\)",
+        r"(\g<anchor> + COALESCE(horizon_hours, 24) * INTERVAL '1 hour')", query, flags=re.I
     )
     # Replace remaining qmark placeholders after rewriting datetime expressions.
     query = query.replace("?", "%s")

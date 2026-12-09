@@ -255,7 +255,7 @@ class MiniAppAuthTests(unittest.TestCase):
         with (
             patch.object(miniapp_market, "_CACHE", {}),
             patch.object(miniapp_market.charting, "get_sparkline_data", return_value=None),
-            patch.object(miniapp_market.charting, "_fetch_finnhub_quote", return_value=(600.0, 0.75)),
+            patch.object(miniapp_market.charting, "_fetch_finnhub_quote", return_value=(600.0, 0.75, "2026-12-09T14:00:00+00:00")),
         ):
             result = miniapp_market.quote("SPY", "5d")
             self.assertEqual(result["price"], 600.0)

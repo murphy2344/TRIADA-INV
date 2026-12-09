@@ -602,35 +602,41 @@ async def cmd_backtest(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_news(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Get news for watchlist tickers: /news"""
-    user_id = update.effective_user.id
+    """Match the published archive to the user's private positions and watchlist."""
+    from html import escape
 
-    # Get user's watchlist
-    watchlist = await storage.get_watchlist(user_id)
-
-    if not watchlist:
-        await update.message.reply_text(
-            "📰 <b>У вас нет тикеров в watchlist</b>\n\n"
-            "Добавьте тикеры командой:\n"
-            "<code>/watch AAPL MSFT TSLA</code>\n\n"
-            "Затем используйте <code>/news</code> чтобы получить новости по ним",
-            parse_mode="HTML"
-        )
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("Откройте /news в личном чате с ботом.")
         return
-
-    await update.message.reply_text(f"📰 Загружаю новости для {len(watchlist)} тикеров...")
-
+    user_id = update.effective_user.id
     try:
-        from modules import watchlist_news
-
-        data = await watchlist_news.fetch_watchlist_news(watchlist, limit_per_ticker=3)
-        result_text = watchlist_news.format_news(data)
-
-        await update.message.reply_text(result_text, parse_mode="HTML", disable_web_page_preview=True)
-
-    except Exception as e:
-        logger.error(f"Error fetching watchlist news: {e}")
-        await update.message.reply_text("❌ Ошибка при загрузке новостей")
+        portfolio, watchlist, stories = await asyncio.gather(
+            storage.get_portfolio(user_id), storage.get_watchlist(user_id), storage.get_recent_news(limit=100),
+        )
+        owned = {item["ticker"].upper() for item in portfolio}
+        watched = {ticker.upper() for ticker in watchlist}
+        rows = []
+        for story in stories:
+            analysis = story.get("analysis") or {}
+            assets = {asset.strip().upper() for asset in [analysis.get("ticker"), *(analysis.get("affected_assets") or [])]
+                      if isinstance(asset, str)}
+            holdings = sorted(assets & owned)
+            saved = sorted(assets & watched)
+            if holdings or saved:
+                relevance = " · ".join(filter(None, (
+                    f"В портфеле: {', '.join(holdings)}" if holdings else "",
+                    f"В избранном: {', '.join(saved)}" if saved else "",
+                )))
+                reason = str(analysis.get("impact_text") or "")[:160]
+                rows.append(f"<b>{escape(story['title'][:140])}</b>\n{escape(relevance)}"
+                            + (f"\n{escape(reason)}" if reason else ""))
+            if len(rows) == 5:
+                break
+        await update.message.reply_text("\n\n".join(rows) if rows else "В последних публикациях нет совпадений с вашими активами.",
+                                        parse_mode="HTML", disable_web_page_preview=True)
+    except Exception as exc:
+        logger.warning("Personal news unavailable: %s", type(exc).__name__)
+        await update.message.reply_text("Новости временно недоступны.")
 
 
 async def cmd_ideas(update: Update, context: ContextTypes.DEFAULT_TYPE):

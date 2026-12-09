@@ -117,6 +117,7 @@ async def init_sqlite_schema(db):
         "pnl_percent": "REAL",
         "max_drawdown_percent": "REAL",
         "direction_correct": "INTEGER",
+        "evaluated_at": "TIMESTAMP",
     }
     for column, definition in migrations.items():
         if column not in columns:
@@ -289,15 +290,15 @@ async def get_unchecked_recommendations(older_than_hours: int | None = None) -> 
         if older_than_hours is None:
             query = (
                 "SELECT id, ticker, recommendation, price_at_post, category, confidence, "
-                "source, horizon_hours, posted_at FROM recommendations "
+                "source, horizon_hours, posted_at, entry_time FROM recommendations "
                 "WHERE checked = 0 AND datetime('now') >= "
-                "datetime(posted_at, '+' || COALESCE(horizon_hours, 24) || ' hours')"
+                "datetime(COALESCE(entry_time, posted_at), '+' || COALESCE(horizon_hours, 24) || ' hours')"
             )
             params = ()
         else:
             query = (
                 "SELECT id, ticker, recommendation, price_at_post, category, confidence, "
-                "source, horizon_hours, posted_at FROM recommendations "
+                "source, horizon_hours, posted_at, entry_time FROM recommendations "
                 "WHERE checked = 0 AND posted_at <= datetime('now', ? || ' hours')"
             )
             params = (f"-{older_than_hours}",)
@@ -310,7 +311,7 @@ async def get_unchecked_recommendations(older_than_hours: int | None = None) -> 
                     "id": r[0], "ticker": r[1], "recommendation": r[2],
                     "price_at_post": r[3], "category": r[4] or "market_move",
                     "confidence": r[5], "source": r[6] or "",
-                    "horizon_hours": r[7] or 24, "posted_at": r[8],
+                    "horizon_hours": r[7] or 24, "posted_at": r[8], "entry_time": r[9],
                 }
                 for r in rows
             ]
@@ -323,16 +324,17 @@ async def update_recommendation_result(
     correct: bool,
     pnl_percent: float | None = None,
     max_drawdown_percent: float | None = None,
+    evaluated_at: str | None = None,
 ):
     async with db_compat.connect(DB_PATH) as db:
         try:
             await db.execute(
                 "UPDATE recommendations SET checked = 1, correct = ?, "
                 "direction_correct = ?, price_after = ?, pnl_percent = ?, "
-                "max_drawdown_percent = ? WHERE id = ?",
+                "max_drawdown_percent = ?, evaluated_at = ? WHERE id = ? AND checked = 0",
                 (
                     1 if correct else 0, 1 if correct else 0, price_after,
-                    pnl_percent, max_drawdown_percent, rec_id,
+                    pnl_percent, max_drawdown_percent, evaluated_at, rec_id,
                 ),
             )
             await db.commit()
@@ -342,12 +344,13 @@ async def update_recommendation_result(
 
 
 @failover.operation("recommendations", write=False)
-async def get_accuracy_stats(days: int = 7) -> dict:
+async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> dict:
     """% попаданий рекомендаций за последние N дней — для weekly recap и /status."""
+    horizon_filter = "AND evaluated_at IS NOT NULL " if fixed_horizon else ""
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT COUNT(*), SUM(correct), AVG(pnl_percent) FROM recommendations "
-            "WHERE checked = 1 AND posted_at >= datetime('now', ? || ' days')",
+            "WHERE checked = 1 " + horizon_filter + "AND posted_at >= datetime('now', ? || ' days')",
             (f"-{days}",),
         ) as cursor:
             row = await cursor.fetchone()
@@ -373,12 +376,13 @@ async def get_accuracy_stats(days: int = 7) -> dict:
 
 
 @failover.operation("recommendations", write=False)
-async def get_track_record_by_category(days: int = 7) -> list[dict]:
+async def get_track_record_by_category(days: int = 7, *, fixed_horizon: bool = False) -> list[dict]:
+    horizon_filter = "AND evaluated_at IS NOT NULL " if fixed_horizon else ""
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT category, COUNT(*), SUM(correct), AVG(pnl_percent) "
-            "FROM recommendations WHERE checked = 1 "
-            "AND posted_at >= datetime('now', ? || ' days') GROUP BY category",
+            "FROM recommendations WHERE checked = 1 " + horizon_filter
+            + "AND posted_at >= datetime('now', ? || ' days') GROUP BY category",
             (f"-{days}",),
         ) as cursor:
             rows = await cursor.fetchall()
@@ -403,7 +407,7 @@ async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[d
         async with db.execute(
             "SELECT id, ticker, subject, recommendation, price_at_post, price_after, "
             "pnl_percent, max_drawdown_percent, checked, correct, confidence, "
-            "source, horizon_hours, posted_at, category "
+            "source, horizon_hours, posted_at, category, entry_time, evaluated_at "
             "FROM recommendations WHERE posted_at >= datetime('now', ? || ' days') "
             "ORDER BY posted_at DESC LIMIT ?",
             (f"-{safe_days}", safe_limit),
@@ -418,6 +422,7 @@ async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[d
             "correct": bool(row[9]) if row[8] else None, "confidence": row[10],
             "source": row[11] or "", "horizon_hours": row[12],
             "posted_at": str(row[13] or ""), "category": row[14] or "market_move",
+            "entry_time": str(row[15]) if row[15] else None, "evaluated_at": str(row[16]) if row[16] else None,
         }
         for row in rows
     ]
@@ -709,6 +714,13 @@ async def archive_news_items(items: list[dict]) -> int:
                     json.dumps(item.get("corroborating_sources") or [], ensure_ascii=False),
                 ),
             )
+            publication = item.get("publication")
+            if publication is not None:
+                await db.execute(
+                    "UPDATE news_items SET processing_status = 'published', analysis_json = ?, "
+                    "post_type = ?, processed_at = CURRENT_TIMESTAMP WHERE news_id = ?",
+                    (json.dumps(publication, ensure_ascii=False), publication["edition"], news_id),
+                )
             archived += 1
         await db.commit()
     logger.info("NEWS_ARCHIVE_UPSERT count=%d", archived)
@@ -733,9 +745,9 @@ async def update_news_processing(
                 retry_count = COALESCE(retry_count, 0) + CASE WHEN ? = 'failed' THEN 1 ELSE 0 END,
                 processed_at = CASE WHEN ? IN ('analyzed', 'ready_to_publish', 'skipped', 'failed', 'published', 'duplicate')
                                     THEN CURRENT_TIMESTAMP ELSE processed_at END
-            WHERE news_id = ?
+            WHERE (processing_status <> 'published' OR ? = 'published') AND news_id = ?
             """,
-            (status, payload, post_type, status, status, news_id),
+            (status, payload, post_type, status, status, status, news_id),
         )
         await db.commit()
 

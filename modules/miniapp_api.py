@@ -288,7 +288,7 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             return _auth_error(exc)
         payload = request.get_json(silent=True) or {}
         query = str(payload.get("query") or "").strip()
-        if not query or len(query) > 500:
+        if len(query) > 500:
             return jsonify({"ok": False, "error": "invalid_research_query"}), 400
         try:
             portfolio, watchlist = asyncio.run(_load_market_symbols(user["id"]))
@@ -381,8 +381,8 @@ async def _load_market_symbols(user_id: int):
 
 async def _load_track_record():
     return await asyncio.gather(
-        storage.get_accuracy_stats(days=30),
-        storage.get_track_record_by_category(days=30),
+        storage.get_accuracy_stats(days=30, fixed_horizon=True),
+        storage.get_track_record_by_category(days=30, fixed_horizon=True),
         storage.get_recent_recommendations(days=30, limit=100),
     )
 

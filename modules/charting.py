@@ -667,7 +667,17 @@ def _valid_quote_price(value) -> float | None:
     return price if math.isfinite(price) and price > 0 else None
 
 
-def _fetch_finnhub_quote(ticker: str) -> tuple[float, float | None] | None:
+def _quote_timestamp(raw):
+    from datetime import datetime, timezone
+
+    try:
+        stamp = datetime.fromtimestamp(float(raw), timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return stamp.isoformat() if 2000 <= stamp.year and stamp <= datetime.now(timezone.utc) else None
+
+
+def _fetch_finnhub_quote(ticker: str):
     if not FINNHUB_API_KEY:
         return None
     try:
@@ -686,7 +696,7 @@ def _fetch_finnhub_quote(ticker: str) -> tuple[float, float | None] | None:
         previous = _valid_quote_price(payload.get("pc"))
         if price is None:
             return None
-        return price, ((price / previous - 1) * 100 if previous is not None else None)
+        return price, ((price / previous - 1) * 100 if previous is not None else None), _quote_timestamp(payload.get("t"))
     except Exception as exc:
         logger.warning("Finnhub quote fallback failed for %s: %s", ticker, type(exc).__name__)
         return None
@@ -697,7 +707,7 @@ def _fetch_finnhub_price(ticker: str) -> float | None:
     return quote[0] if quote else None
 
 
-def _fetch_twelve_data_quote(ticker: str) -> tuple[float, float | None] | None:
+def _fetch_twelve_data_quote(ticker: str):
     if not TWELVE_DATA_API_KEY:
         return None
     try:
@@ -719,7 +729,7 @@ def _fetch_twelve_data_quote(ticker: str) -> tuple[float, float | None] | None:
         previous = _valid_quote_price(payload.get("previous_close"))
         if price is None:
             return None
-        return price, ((price / previous - 1) * 100 if previous is not None else None)
+        return price, ((price / previous - 1) * 100 if previous is not None else None), _quote_timestamp(payload.get("timestamp"))
     except Exception as exc:
         logger.warning("Twelve Data quote fallback failed for %s: %s", ticker, type(exc).__name__)
         return None
@@ -759,30 +769,37 @@ def get_price_metrics(
     entry_price: float,
     entry_time: str | None = None,
     recommendation: str = "long",
+    horizon_hours: int = 24,
 ) -> dict | None:
     """Return PnL and adverse price movement only since a signal was posted."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     ticker = resolve_ticker(ticker_raw)
-    if not ticker or not entry_price:
+    if not ticker or not entry_price or not entry_time or horizon_hours <= 0:
         return None
     try:
         # Signals are checked after horizons of at most several days. One month
         # of hourly candles covers the period while avoiding a year of unrelated
         # price history in the drawdown calculation.
-        data = _fetch_yfinance_history(ticker, period="1mo", interval="1h")
+        data = _fetch_yfinance_history(ticker, period="1mo", interval="1h", auto_adjust=False)
         if data is None or data.empty or "Close" not in data.columns:
             return None
 
-        if entry_time:
-            start = datetime.fromisoformat(str(entry_time).replace("Z", "+00:00"))
-            if start.tzinfo is None:
-                start = start.replace(tzinfo=timezone.utc)
-            if data.index.tz is None:
-                data.index = data.index.tz_localize("UTC")
-            else:
-                data.index = data.index.tz_convert("UTC")
-            data = data[data.index >= start.astimezone(timezone.utc)]
+        start = datetime.fromisoformat(str(entry_time).replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        deadline = start + timedelta(hours=horizon_hours)
+        if deadline > datetime.now(timezone.utc):
+            return None
+        if data.index.tz is None:
+            data.index = data.index.tz_localize("UTC")
+        else:
+            data.index = data.index.tz_convert("UTC")
+        # Yahoo intraday indexes label bar starts. A full hourly bar must end
+        # on or before the deadline. Exclude bars that started before entry.
+        bar_length = timedelta(hours=1)
+        data = data.sort_index()
+        data = data[(data.index >= start) & (data.index + bar_length <= deadline)]
         if data.empty:
             logger.warning("get_price_metrics: no candles since signal entry for %s", ticker)
             return None
@@ -803,6 +820,7 @@ def get_price_metrics(
         max_adverse = min([0.0, *adverse_moves])
         return {
             "price_after": current,
+            "evaluated_at": (closes.index[-1] + bar_length).isoformat(),
             "pnl_percent": (current - entry_price) / entry_price * 100,
             "max_drawdown_percent": max_adverse,
         }

@@ -8,7 +8,7 @@ Status: foundation specification. This document consolidates the product decisio
 |---|---|---|
 | Portfolio, watchlist, alerts | Shared Neon PostgreSQL used by the Telegram bot; bounded Upstash Redis failover | Show unavailable/partial state, never substitute demo values |
 | News Intelligence | `news_items` archive from the Telegram-group pipeline, including persisted AI analysis | Empty state when no recent archived story is available |
-| Track Record | `recommendations` table, checked results only in accuracy | Pending records remain visible but are excluded from accuracy |
+| Track Record | `recommendations` table, fixed-horizon results only in Mini App accuracy | Pending and legacy records remain visible and are excluded from Mini App accuracy |
 | Quotes and charts | Existing Yahoo → Finnhub → Twelve Data provider adapters, cached and request-bounded | Explicit `quote_unavailable`; no previous-close or average-price substitution |
 | Sector analytics | Existing sector ETF adapters, cached for 15 minutes | Explicit unavailable state |
 | AI Lab research | Existing personalized technical research over the authenticated user's portfolio/watchlist | Ten-minute cache and provider failure state |
@@ -68,9 +68,9 @@ Telegram posts and bot commands may deep-link to an asset, chart, news event or 
 - commodities and crypto where verified data is available;
 - market-performance chart with 1D, 1W, 1M, 3M, 1Y and ALL periods;
 - market pulse and key events;
-- Athena market intelligence with sentiment, risk and confidence;
+- market sentiment with its own methodology and source;
 - personal watchlist;
-- Global News Radar;
+- one news catalyst with a route to the full feed;
 - entry points to Market Analytics and Alerts.
 
 ### Markets / Asset Terminal
@@ -218,3 +218,12 @@ The production bot must remain operational throughout this work. New UI surfaces
 в часовой пояс устройства, учитывает перерыв и показывает ближайшее открытие.
 Это календарный статус основной сессии. Внеплановые остановки и расширенные
 часы торгов не входят в этот вид.
+
+### Audit acceptance checks
+
+- **Signals:** The horizon begins at the recorded entry. The evaluator selects the last complete unadjusted hourly bar whose start and end are inside that window. It records that bar's close time, direction-adjusted gross price movement and maximum adverse movement. Old results without a recorded evaluation timestamp are legacy. A window with no usable bar remains pending. Holiday-only windows and provider retention can limit coverage. Gross price movement excludes fees, spreads, FX conversion, dividends and execution effects. Directional hit rate is not evidence of excess return. A matched benchmark, execution costs and calibration on an independent sample remain research requirements.
+- **Quotes and alerts:** Show the actual provider and observation time where available. A date-only bar, absent time, future time or observation older than 45 minutes cannot trigger a price alert. A recorded level condition does not imply a verified crossing between two ticks.
+- **News:** A successfully sent hourly, morning, evening, weekly or monthly edition is written to the same archive with its Russian text and source links. Individual stories retain their own attribution. Bot and Mini App match structured ticker tags to the authenticated user's portfolio and watchlist. Prior Telegram posts require a separately authorized import if absent in the archive. Telegram delivery and database persistence have separate failure modes.
+- **Sessions:** Tokyo, London and New York use the same exchange-calendar schedules for Mini App and group notifications. Mini App renders local time. The scheduler retries within ten minutes of opening and records successful delivery per exchange session. A live Telegram delivery test requires a writable test chat or an existing recipient's explicit test request.
+- **Reports:** Revenue, gross profit, operating profit, net income and diluted EPS come from SEC facts for the same filing and fiscal period when present. Year-on-year comparison requires two matching period types, fiscal dates and currencies.
+- **Infrastructure:** The Render blueprint declares the readiness path. Check the existing Render service's runtime setting independently and use the read-only readiness endpoint for verification.
