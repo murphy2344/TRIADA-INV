@@ -53,6 +53,13 @@ body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); }
 .directory-pagination { display: flex; justify-content: space-between; align-items: center; padding-top: 9px; color: var(--muted); font-size: 12px; }
 .directory-back { margin-bottom: 12px; }
 button.heat { color: inherit; font: inherit; cursor: pointer; }
+.terminal-row { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 9px 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; font-size: 13px; }
+button.terminal-row { cursor: pointer; }
+.terminal-row b, .terminal-row small { white-space: nowrap; }
+.terminal-row small { color: var(--muted); }
+.terminal-earnings { display: grid; gap: 8px; font-size: 12px; }
+.terminal-earnings > div { display: grid; grid-template-columns: 1.15fr repeat(3, 1fr); gap: 5px; border-bottom: 1px solid var(--line); padding-bottom: 7px; }
+.terminal-news + .terminal-news { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 button, input, textarea { font: inherit; }
 button { color: inherit; }
 button, [role="button"] { -webkit-tap-highlight-color: transparent; }

@@ -7,7 +7,6 @@ import {
   BrainCircuit,
   BriefcaseBusiness,
   ChevronRight,
-  CircleAlert,
   Clock3,
   Globe2,
   Home,
@@ -24,6 +23,7 @@ import {
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
 import { MarketDirectory } from "./MarketDirectory";
+import { AssetResearch, assetTitle } from "./AssetResearch";
 import {
   createSession,
   createAlert,
@@ -43,6 +43,7 @@ import {
   type SectorPerformance,
   type SessionUser,
   type TrackRecordData,
+  type TerminalSection,
 } from "./api";
 
 type PrimaryScreen = "home" | "markets" | "news" | "portfolio" | "ai";
@@ -146,7 +147,7 @@ function MarketChart({ values }: { values?: number[] }) {
   );
 }
 
-const fmtPrice = (value: number | null | undefined, currency = "USD") => value == null ? "—" : new Intl.NumberFormat("ru-RU", { style: "currency", currency, maximumFractionDigits: value < 10 ? 4 : 2 }).format(value);
+const fmtPrice = (value: number | null | undefined, currency = "USD") => value == null ? "—" : new Intl.NumberFormat("ru-RU", { ...(/^[A-Z]{3}$/.test(currency) ? { style: "currency", currency } : {}), maximumFractionDigits: value < 10 ? 4 : 2 }).format(value);
 const fmtChange = (value: number | null | undefined) => value == null ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
 const toneFor = (value: number | null | undefined): Tone => value == null ? "neutral" : value >= 0 ? "positive" : "negative";
 
@@ -225,27 +226,55 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
   );
 }
 
-function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openAlerts }: { asset: AssetDetail | null; ticker: string; period: string; loading: boolean; onBack: () => void; onPeriod: (period: string) => void; openAlerts: () => void }) {
-  const [tab, setTab] = useState("overview");
+function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openAlerts, initData, preview, onSelect, stories }: {
+  asset: AssetDetail | null; ticker: string; period: string; loading: boolean;
+  onBack: () => void; onPeriod: (period: string) => void; openAlerts: () => void;
+  initData: string; preview: boolean; onSelect: (ticker: string) => void;
+  stories: NewsStory[];
+}) {
+  const [tab, setTab] = useState<TerminalSection>("context");
+  const isIndex = ticker.startsWith("^");
+  const isCompany = !isIndex && !ticker.endsWith("=F") && !ticker.endsWith("=X") && !ticker.endsWith("-USD")
+    && (!asset?.instrument_type || asset.instrument_type === "EQUITY")
+    && !["SPY", "IVV", "VOO", "QQQ", "GLD"].includes(ticker);
+  const tabs: [TerminalSection, string][] = [["context", "Обзор"], ["technical", "Теханализ"]];
+  if (isCompany) tabs.push(["reports", "Отчётность"], ["analysts", "Аналитики"], ["peers", "Сектор"]);
+  if (isIndex || ticker === "SPY") tabs.push(["calendar", "Макрокалендарь"]);
+  const newsAliases = ticker === "^GSPC" || ticker === "SPY" ? ["^GSPC", "SPX", "SPY", "S&P 500"] : [ticker];
+  const relatedNews = stories.filter(story => {
+    const assets: unknown = story.analysis?.affected_assets;
+    return Array.isArray(assets) && assets.some(value => typeof value === "string" && newsAliases.includes(value.trim().toUpperCase()));
+  }).slice(0, 4);
+  const displayPrice = isIndex && asset?.price != null
+    ? `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(asset.price)} ${ticker === "^TNX" ? "%" : "п."}`
+    : fmtPrice(asset?.price, asset?.currency ?? "");
   const periods = [["1Д", "1d"], ["1Н", "5d"], ["1М", "1mo"], ["3М", "3mo"], ["1Г", "1y"], ["5Л", "5y"]];
   return (
     <>
       <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
-        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker[0]}</span><div><h1>{asset?.name ?? ticker}</h1><p>{ticker} · {asset?.exchange || "рынок"} · {asset?.currency || "USD"}</p></div></div>
+        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange, asset?.currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
-        <div className="asset-quote"><strong>{loading ? "…" : fmtPrice(asset?.price, asset?.currency)}</strong><Change tone={toneFor(asset?.change_pct)}><TrendingUp size={15} /> {fmtChange(asset?.change_pct)}</Change></div>
-        <p className="freshness"><Clock3 size={13} /> Последняя доступная котировка · без подстановки демо-цены</p>
+        <div className="asset-quote"><strong>{loading ? "…" : displayPrice}</strong><Change tone={toneFor(asset?.change_pct)}><TrendingUp size={15} /> {fmtChange(asset?.change_pct)}</Change></div>
+        <p className="freshness"><Clock3 size={13} /> {asset ? (asset.history.length ? "Yahoo Finance" : "Резервная котировка Finnhub / Twelve Data") : loading ? "Загружаем котировку…" : "Котировка временно недоступна"}
+          {asset?.observed_at ? ` · ${new Date(asset.observed_at).toLocaleString("ru-RU", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })} UTC` : asset && " · время котировки неизвестно"}
+        </p>
       </section>
       <section className="panel chart-panel asset-chart"><MarketChart values={asset?.history}/><div className="periods">{periods.map(([label, value]) => <button className={period === value ? "active" : ""} onClick={() => onPeriod(value)} key={value}>{label}</button>)}</div></section>
-      <div className="metric-grid">
+      {!isIndex && tab === "context" && <div className="metric-grid">
         {[['Капитализация', asset?.market_cap ? new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 2 }).format(asset.market_cap) : '—'], ['P/E', asset?.trailing_pe?.toFixed(2) ?? '—'], ['52 недели', asset?.fifty_two_week_low != null && asset?.fifty_two_week_high != null ? `${fmtPrice(asset.fifty_two_week_low, asset.currency)}–${fmtPrice(asset.fifty_two_week_high, asset.currency)}` : '—'], ['Объём', asset?.volume ? new Intl.NumberFormat('ru-RU', { notation: 'compact' }).format(asset.volume) : '—']].map(([label, value]) => <div className="metric" key={label}><small>{label}</small><strong>{value}</strong></div>)}
-      </div>
-      {tab === "overview" && <section className="panel thesis-card"><span className="eyebrow">INVESTMENT CONTEXT</span><h3>{asset?.sector || "Сектор не определён"}</h3><div className="thesis-line"><span><Target size={16} /> Консенсус</span><p>{asset?.recommendation || "нет данных"}{asset?.target_mean_price ? ` · цель ${fmtPrice(asset.target_mean_price, asset.currency)}` : ""}</p></div><div className="thesis-line"><span><CircleAlert size={16} /> Риск</span><p>Рыночные данные могут быть задержаны; решение требует собственной проверки.</p></div></section>}
-      {tab === "technical" && <section className="panel thesis-card"><span className="eyebrow">ТЕХНИЧЕСКИЙ СРЕЗ</span><h3>{fmtChange(asset?.change_pct)} за выбранный период</h3><p>История содержит {asset?.history.length ?? 0} точек. Beta: {asset?.beta?.toFixed(2) ?? "—"}.</p></section>}
-      {tab === "fundamental" && <section className="panel thesis-card"><span className="eyebrow">ФУНДАМЕНТАЛ</span><h3>{asset?.industry || asset?.sector || "Данные недоступны"}</h3><p>Trailing P/E: {asset?.trailing_pe?.toFixed(2) ?? "—"} · Forward P/E: {asset?.forward_pe?.toFixed(2) ?? "—"} · капитализация: {asset?.market_cap ? new Intl.NumberFormat('ru-RU', { notation: 'compact' }).format(asset.market_cap) : "—"}.</p></section>}
-      {tab === "peers" && <section className="panel thesis-card"><span className="eyebrow">PEERS</span><h3>Сравнение готовится</h3><p>Отдельные peer-котировки не подставляются, пока провайдер не вернул подтверждённый список конкурентов.</p></section>}
-      <div className="tab-bar"><button className={tab === "overview" ? "active" : ""} onClick={() => setTab("overview")}>Обзор</button><button className={tab === "technical" ? "active" : ""} onClick={() => setTab("technical")}>Тех.</button><button className={tab === "fundamental" ? "active" : ""} onClick={() => setTab("fundamental")}>Фундаментал</button><button className={tab === "peers" ? "active" : ""} onClick={() => setTab("peers")}>Peers</button></div>
+      </div>}
+      <div className="directory-filters" aria-label="Аналитика по активу">{tabs.map(([id, label]) =>
+        <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}>{label}</button>)}</div>
+      {tab === "context" && ticker === "^GSPC" && <p className="directory-note">Индекс крупных компаний США. Уровень индекса отображается в пунктах.</p>}
+      {(tab !== "context" || isIndex || ticker === "SPY") &&
+        <AssetResearch key={tab} ticker={ticker} section={tab} initData={initData} preview={preview} onSelect={onSelect}/>}
+      {tab === "context" && relatedNews.length > 0 && <section className="panel thesis-card">
+        <h3>Новости по инструменту</h3>
+        {relatedNews.map(story => <div key={story.id} className="terminal-news">
+          <strong>{story.title}</strong><p>{story.summary}</p>
+        </div>)}
+      </section>}
     </>
   );
 }
@@ -454,7 +483,8 @@ function App() {
           {marketDetail && <MarketsScreen key={selectedTicker}
             asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : null)} ticker={selectedTicker}
             period={assetPeriod} loading={assetLoading} onBack={() => setMarketDetail(false)}
-            onPeriod={setAssetPeriod} openAlerts={() => open("alerts")}/>}
+            onPeriod={setAssetPeriod} openAlerts={() => open("alerts")}
+            initData={initData} preview={preview} onSelect={selectAsset} stories={stories}/>}
         </>}
         {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={overview}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>

@@ -48,12 +48,14 @@ export interface LiveQuote {
   change_pct: number | null;
   day_change_pct?: number | null;
   history: number[];
+  observed_at?: string | null;
 }
 
 export interface AssetDetail extends LiveQuote {
   name: string;
   exchange: string;
   currency: string;
+  instrument_type?: string;
   market_cap: number | null;
   trailing_pe: number | null;
   forward_pe: number | null;
@@ -168,6 +170,30 @@ export function updateWatchlist(initData: string, ticker: string, saved: boolean
   return apiRequest<{ ok: true; ticker: string; saved: boolean }>("/api/miniapp/watchlist", initData, {
     method: "POST", body: JSON.stringify({ ticker, saved }),
   });
+}
+
+export type InstrumentCategory = "crypto" | "stocks" | "funds" | "indices" | "forex" | "futures";
+export type Instrument = { symbol: string; name: string; category: InstrumentCategory; exchange?: string };
+export type TerminalSection = "context" | "technical" | "reports" | "peers" | "analysts" | "calendar";
+export interface TerminalData {
+  metrics?: Record<string, number | null>;
+  earnings?: { date: string; estimate: number | null; actual: number | null; surprise_pct: number | null }[];
+  filings?: { form: string; filed: string; period: string; url: string }[];
+  peers?: { symbol: string; name: string; pe_ratio: number | null }[];
+  events?: { date: string; name: string }[];
+  benchmark?: string;
+  gauges?: string[];
+  funds?: string[];
+  quotes?: LiveQuote[];
+}
+
+export function searchInstruments(initData: string, query: string, category: InstrumentCategory | "", signal: AbortSignal) {
+  const params = new URLSearchParams({ q: query, category });
+  return apiRequest<{ instruments: Instrument[] }>(`/api/miniapp/instruments?${params}`, initData, { signal });
+}
+
+export function getTerminalSection(initData: string, ticker: string, section: TerminalSection, signal: AbortSignal) {
+  return apiRequest<TerminalData>(`/api/miniapp/terminal/${section}/${encodeURIComponent(ticker)}`, initData, { signal });
 }
 
 export async function getAsset(initData: string, ticker: string, period = "1mo", signal?: AbortSignal) {

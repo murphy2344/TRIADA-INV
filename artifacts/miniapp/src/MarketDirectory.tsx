@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Search, Star } from "lucide-react";
-import { getMarket, type LiveQuote } from "./api";
+import { getMarket, searchInstruments, type LiveQuote, type Instrument, type InstrumentCategory } from "./api";
 
-type Category = "crypto" | "stocks" | "funds";
+type Category = InstrumentCategory;
 type Filter = "all" | Category | "saved";
-type Instrument = { symbol: string; name: string; category: Category; aliases: string };
 
-const instruments: Instrument[] = [
+const instruments: (Instrument & { aliases: string })[] = [
   { symbol: "BTC-USD", name: "Bitcoin", category: "crypto", aliases: "BTC биткоин биткойн" },
   { symbol: "ETH-USD", name: "Ethereum", category: "crypto", aliases: "ETH эфириум эфир" },
   { symbol: "SOL-USD", name: "Solana", category: "crypto", aliases: "SOL солана" },
@@ -19,11 +18,39 @@ const instruments: Instrument[] = [
   { symbol: "SPY", name: "SPDR S&P 500", category: "funds", aliases: "ETF снп индекс" },
   { symbol: "QQQ", name: "Invesco Nasdaq-100", category: "funds", aliases: "ETF насдак индекс" },
   { symbol: "GLD", name: "SPDR Gold Shares", category: "funds", aliases: "ETF золото gold" },
+  { symbol: "^GSPC", name: "S&P 500", category: "indices", aliases: "SPX SP500 S&P500 снп 500 индекс США" },
+  { symbol: "^NDX", name: "Nasdaq-100", category: "indices", aliases: "NDX насдак" },
+  { symbol: "^IXIC", name: "Nasdaq Composite", category: "indices", aliases: "насдак" },
+  { symbol: "^DJI", name: "Dow Jones", category: "indices", aliases: "Доу Джонс" },
+  { symbol: "^VIX", name: "CBOE Volatility Index", category: "indices", aliases: "индекс волатильности" },
+  { symbol: "^RUT", name: "Russell 2000", category: "indices", aliases: "рассел" },
+  { symbol: "^TNX", name: "Доходность 10-летних облигаций США", category: "indices", aliases: "US10Y" },
+  { symbol: "EURUSD=X", name: "EUR/USD", category: "forex", aliases: "евро доллар EURUSD" },
+  { symbol: "GBPUSD=X", name: "GBP/USD", category: "forex", aliases: "фунт доллар GBPUSD" },
+  { symbol: "JPY=X", name: "USD/JPY", category: "forex", aliases: "доллар иена USDJPY" },
+  { symbol: "GC=F", name: "Золото", category: "futures", aliases: "Gold XAU" },
+  { symbol: "SI=F", name: "Серебро", category: "futures", aliases: "Silver XAG" },
+  { symbol: "CL=F", name: "Нефть WTI", category: "futures", aliases: "Oil" },
+  { symbol: "BZ=F", name: "Нефть Brent", category: "futures", aliases: "Oil" },
+  { symbol: "ES=F", name: "E-mini S&P 500", category: "futures", aliases: "ES SPX SP500 S&P500" },
+  { symbol: "NQ=F", name: "E-mini Nasdaq-100", category: "futures", aliases: "NQ" },
+  ...extra("stocks", "AMD:Advanced Micro Devices|AVGO:Broadcom|META:Meta Platforms|NFLX:Netflix|ORCL:Oracle|CRM:Salesforce|ADBE:Adobe|INTC:Intel|JPM:JPMorgan Chase|BAC:Bank of America|GS:Goldman Sachs|V:Visa|MA:Mastercard|WMT:Walmart|COST:Costco|KO:Coca-Cola|PEP:PepsiCo|JNJ:Johnson & Johnson|LLY:Eli Lilly|XOM:Exxon Mobil|CVX:Chevron|CAT:Caterpillar|BA:Boeing|DIS:Disney|PLTR:Palantir|COIN:Coinbase"),
+  ...extra("funds", "VOO:Vanguard S&P 500 ETF|IVV:iShares Core S&P 500 ETF|VTI:Vanguard Total Stock Market ETF|VT:Vanguard Total World Stock ETF|IWM:iShares Russell 2000 ETF|DIA:SPDR Dow Jones ETF|EEM:iShares Emerging Markets ETF|TLT:iShares 20+ Year Treasury Bond ETF|BND:Vanguard Total Bond Market ETF|XLK:Technology Select Sector SPDR|XLF:Financial Select Sector SPDR|XLE:Energy Select Sector SPDR|XLV:Health Care Select Sector SPDR|SLV:iShares Silver Trust|IBIT:iShares Bitcoin Trust"),
+  ...extra("crypto", "XRP-USD:XRP|BNB-USD:BNB|ADA-USD:Cardano|DOGE-USD:Dogecoin|AVAX-USD:Avalanche|LINK-USD:Chainlink|TON-USD:Toncoin|TRX-USD:TRON"),
 ];
+
+function extra(category: Category, list: string): (Instrument & { aliases: string })[] {
+  return list.split("|").map(entry => {
+    const [symbol, name] = entry.split(":");
+    return { symbol, name, category, aliases: "" };
+  });
+}
 
 const categories: { id: Filter; label: string }[] = [
   { id: "all", label: "Все" }, { id: "crypto", label: "Крипто" },
   { id: "stocks", label: "Акции" }, { id: "funds", label: "Фонды" },
+  { id: "indices", label: "Индексы" }, { id: "forex", label: "Валюты" },
+  { id: "futures", label: "Фьючерсы" },
   { id: "saved", label: "Избранное" },
 ];
 const overview = ["BTC-USD", "ETH-USD", "SOL-USD", "AAPL", "NVDA", "TSLA", "SPY", "QQQ", "GLD"];
@@ -63,14 +90,21 @@ export function MarketDirectory({ initData, preview, active, saved, canSave, onF
   const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const term = query.trim().toLocaleUpperCase("ru");
+  const [discovery, setDiscovery] = useState<{ key: string; items: Instrument[]; failed?: boolean }>({ key: "", items: [] });
+  const term = query.trim().replace(/\s+/g, " ").toLocaleUpperCase("ru");
+  const discoveryKey = `${filter}:${term}`;
   const matching = instruments.filter(item => {
     const matchesCategory = filter === "all" || filter === item.category || (filter === "saved" && saved.includes(item.symbol));
     return matchesCategory && `${item.symbol} ${item.name} ${item.aliases}`.toLocaleUpperCase("ru").includes(term);
   });
   const otherFavorites = filter === "saved"
     ? saved.filter(symbol => !instruments.some(item => item.symbol === symbol) && symbol.includes(term)) : [];
-  const results = [...matching, ...otherFavorites.map(symbol => ({ symbol, name: symbol, category: null }))];
+  const results = [
+    ...matching,
+    ...otherFavorites.map(symbol => ({ symbol, name: symbol, category: null })),
+    ...(discovery.key === discoveryKey && filter !== "saved"
+      ? discovery.items.filter(item => !matching.some(local => local.symbol === item.symbol)) : []),
+  ];
   if (!term && filter === "all") {
     results.sort((a, b) => Number(overview.includes(b.symbol)) - Number(overview.includes(a.symbol)));
   }
@@ -81,6 +115,19 @@ export function MarketDirectory({ initData, preview, active, saved, canSave, onF
     const change = dailyChange(quotes[symbol]);
     return change != null && (decliners ? change < 0 : change > 0) ? [{ symbol, change }] : [];
   }).sort((a, b) => decliners ? a.change - b.change : b.change - a.change).slice(0, 4);
+
+  useEffect(() => {
+    if (preview || !active || term.length < 2 || filter === "saved") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchInstruments(initData, term, filter === "all" ? "" : filter, controller.signal).then(result => {
+        if (!controller.signal.aborted) setDiscovery({ key: discoveryKey, items: result.instruments });
+      }).catch(() => {
+        if (!controller.signal.aborted) setDiscovery({ key: discoveryKey, items: [], failed: true });
+      });
+    }, 450);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [active, discoveryKey, filter, initData, preview, term]);
 
   useEffect(() => {
     if (preview || !active || !requested) return;
@@ -134,8 +181,8 @@ export function MarketDirectory({ initData, preview, active, saved, canSave, onF
         return <div key={item.symbol} className="directory-row">
           <button className="directory-open" onClick={() => onSelect(item.symbol)}>
             <span className={`directory-mark directory-mark--${item.category ?? "saved"}`}>{item.symbol.slice(0, 2)}</span>
-            <span className="directory-name"><b>{item.name}</b><small>{item.symbol}{label && ` · ${label}`}</small></span>
-            <span className="directory-price"><b>{quote ? (item.category ? dollars : decimal).format(quote.price) : "—"}</b><PriceChange value={dailyChange(quote)}/></span>
+            <span className="directory-name"><b>{item.name}</b><small>{item.symbol}{label && ` · ${label}`}{ "exchange" in item && item.exchange ? ` · ${item.exchange}` : ""}</small></span>
+            <span className="directory-price"><b>{quote ? (item.category === "crypto" && item.symbol.endsWith("-USD") ? dollars : decimal).format(quote.price) : "—"}</b><PriceChange value={dailyChange(quote)}/></span>
           </button>
           <button className="directory-star" disabled={busy || !canSave} aria-pressed={favorite}
             aria-label={`Избранное: ${item.symbol}`} onClick={() => void toggle(item.symbol)}>
@@ -144,6 +191,8 @@ export function MarketDirectory({ initData, preview, active, saved, canSave, onF
         </div>;
       })}
       {!visible.length && <p className="directory-note" role="status">{filter === "saved" && !term ? "Добавьте актив звёздочкой в каталоге." : "В каталоге совпадений нет."}</p>}
+      {term.length >= 2 && !preview && filter !== "saved" && discovery.key !== discoveryKey && <p className="directory-note" role="status">Ищем у поставщика данных…</p>}
+      {discovery.key === discoveryKey && discovery.failed && <p className="directory-note">Внешний поиск временно недоступен. Показаны совпадения из каталога TRIADA.</p>}
       {term && filter === "all" && !matching.length && /^[A-Z0-9][A-Z0-9.^=-]{0,14}$/.test(term) &&
         <button className="text-action directory-direct" onClick={() => onSelect(term)}>Открыть тикер {term} <ChevronRight size={16}/></button>}
       {results.length > 9 && <div className="directory-pagination">
