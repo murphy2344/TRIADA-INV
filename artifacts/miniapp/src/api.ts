@@ -49,12 +49,13 @@ export interface LiveQuote {
   day_change_pct?: number | null;
   history: number[];
   observed_at?: string | null;
+  currency?: string;
+  source?: string;
 }
 
 export interface AssetDetail extends LiveQuote {
   bars?: PriceBar[];
   interval?: string;
-  source?: string;
   chart_note?: string;
   session?: {
     date: string; close: number; previous_close: number | null;
@@ -194,10 +195,19 @@ export function updateWatchlist(initData: string, ticker: string, saved: boolean
 export type InstrumentCategory = "crypto" | "stocks" | "funds" | "indices" | "forex" | "futures";
 export type Instrument = { symbol: string; name: string; category: InstrumentCategory; exchange?: string };
 export type TerminalSection = "context" | "technical" | "reports" | "peers" | "analysts" | "calendar";
+export type Filing = { form: string; filed: string; period: string; url: string };
+export type Statement = Filing & {
+  annual: boolean;
+  currency: string;
+  revenue: number | null;
+  net_income: number | null;
+  eps: number | null;
+};
 export interface TerminalData {
   metrics?: Record<string, number | null>;
   earnings?: { date: string; estimate: number | null; actual: number | null; surprise_pct: number | null }[];
-  filings?: { form: string; filed: string; period: string; url: string }[];
+  filings?: Filing[];
+  statements?: Statement[];
   peers?: { symbol: string; name: string; pe_ratio: number | null }[];
   events?: { date: string; name: string }[];
   benchmark?: string;
