@@ -118,7 +118,9 @@ async def _research(ticker, section):
         from modules import market_screener
 
         metrics = await market_screener._fetch_ticker_technical(ticker, "2y")
-        fields = ("rsi", "sma_20", "sma_50", "sma_200", "volume_ratio", "distance_from_high")
+        fields = ["rsi", "sma_20", "sma_50", "sma_200", "distance_from_high"]
+        if not ticker.startswith("^"):
+            fields.append("volume_ratio")
         return {"metrics": {key: miniapp_market._finite(metrics.get(key)) for key in fields} if metrics else {}}
     if section == "context":
         if ticker == "SPY":

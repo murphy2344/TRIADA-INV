@@ -30,7 +30,7 @@ and data provenance first, then the research relevant to its asset class.
 | Evaluate a trading setup | Existing bot RSI, SMA 20/50/200 and relative volume on daily history | OHLC interaction, overlays, side-by-side comparison and backtesting |
 | Review positioning and events | FRED calendar and translated news already published by the bot | Dedicated COT and 13F screens, and the remaining bot report and portfolio workflows |
 
-The quote timestamp is the observation timestamp when the chart source provides it.
+The chart displays the last bar's date for daily and weekly data, or its timestamp for intraday data.
 Fallback quotes with an unknown observation time are labelled accordingly.
 
 ## Product role
