@@ -398,3 +398,18 @@ h1,h2,h3,p { margin-top: 0; }
 .news-pagination { text-align: center; padding: 14px; }
 
 .edition-summary { white-space: pre-line; }
+
+/* Public analytical editions: restrained progressive disclosure. */
+.public-editions { margin-top: 16px; }
+.public-editions-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.public-editions-heading h2 { font-size:20px; letter-spacing:-.03em; margin:4px 0; }
+.public-editions-refresh { font:inherit; font-size:13px; color:inherit; background:transparent; border:1px solid rgba(128,128,128,.25); border-radius:12px; padding:8px 12px; cursor:pointer; }
+.public-edition { border-top:1px solid rgba(128,128,128,.18); }
+.public-edition summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0; cursor:pointer; list-style:none; }
+.public-edition summary::-webkit-details-marker { display:none; }
+.public-edition summary b { display:block; font-size:14px; font-weight:550; }
+.public-edition summary small { display:block; font-size:11px; opacity:.65; margin-top:4px; }
+.public-edition-chevron { opacity:.55; font-size:22px; transition:transform .15s ease; }
+.public-edition[open] .public-edition-chevron { transform:rotate(90deg); }
+.public-edition-body { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; font-size:13px; padding:0 0 16px; }
+@media (prefers-reduced-motion: reduce) { .public-edition-chevron { transition:none; } }
