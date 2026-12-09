@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import logo from "./triada-logo.jpeg";
 
-const MINIMUM_VISIBLE_MS = 1_500;
+const MINIMUM_VISIBLE_MS = 3_900;
 const EXIT_MS = 420;
 
 export function SessionSplash({ ready, onComplete }: {
@@ -34,8 +34,13 @@ export function SessionSplash({ ready, onComplete }: {
       <div className={leaving ? "session-splash-stage is-leaving" : "session-splash-stage"}
         style={{ transitionDuration: `${EXIT_MS}ms` }}>
         <div className={startedAt === null ? "session-splash-mark" : "session-splash-mark is-visible"}>
-          <img src={logo} alt="TRIADA INVESTING" width="200" height="200"
-            fetchPriority="high" onLoad={start} onError={start} />
+          <div className="session-splash-symbol">
+            <img src={logo} alt="TRIADA INVESTING" width="320" height="320"
+              fetchPriority="high" onLoad={start} onError={start} />
+          </div>
+          <div className="session-splash-name" aria-hidden="true">
+            <img src={logo} alt="" width="320" height="320" />
+          </div>
         </div>
       </div>
     </main>
