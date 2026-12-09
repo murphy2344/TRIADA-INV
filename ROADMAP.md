@@ -229,7 +229,8 @@
 - [ ] TradingView Charts API интеграция
 - [ ] Plotly интерактивные графики
 - [ ] Градиенты и smooth animations
-- [ ] Candlestick + volume + indicators на одном графе
+- [x] Mini App: линия/свечи, объём, SMA 20, выбор бара и сравнение двух баров
+- [ ] Сравнение динамики нескольких инструментов с общей базой и валютой
 - [ ] Dark mode с зелёными акцентами
 
 ### 6.2 Inline Navigation

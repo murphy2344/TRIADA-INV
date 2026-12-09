@@ -317,6 +317,7 @@ def _fetch_yfinance_history(
     *,
     start=None,
     end=None,
+    auto_adjust: bool | None = None,
 ):
     """Fetch Yahoo history through one process-wide lock and shared cooldown.
 
@@ -378,6 +379,8 @@ def _fetch_yfinance_history(
                 history_kwargs["period"] = period
             if interval:
                 history_kwargs["interval"] = interval
+            if auto_adjust is not None:
+                history_kwargs["auto_adjust"] = auto_adjust
             data = yf.Ticker(ticker).history(**history_kwargs)
         except Exception as exc:
             message = str(exc).lower()

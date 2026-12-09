@@ -27,11 +27,12 @@ and data provenance first, then the research relevant to its asset class.
 | Locate an instrument | Local catalogue plus bounded Yahoo symbol search with venue and type where supplied | Provider coverage varies by market; no exhaustive exchange listing |
 | Review S&P 500 | Separate index card, levels in points, related funds, VIX, US 10Y, macro calendar and tagged TRIADA news | Intraday index history and constituent breadth depend on provider coverage and separate datasets |
 | Research a company | Bot fundamentals, EPS actual vs consensus, analyst target range, sector comparisons and SEC 10-K/10-Q links | Full statement time series and fiscal-period comparisons |
-| Evaluate a trading setup | Existing bot RSI, SMA 20/50/200 and relative volume on daily history | OHLC interaction, overlays, side-by-side comparison and backtesting |
+| Evaluate a trading setup | Interactive line and candle chart, real OHLC and volume, bar selection, two-point change, and SMA 20 on displayed bars; existing bot RSI and daily averages remain in Technicals | Cross-asset comparison, more overlays and backtesting |
 | Review positioning and events | FRED calendar and translated news already published by the bot | Dedicated COT and 13F screens, and the remaining bot report and portfolio workflows |
 
 The chart displays the last bar's date for daily and weekly data, or its timestamp for intraday data.
 Fallback quotes with an unknown observation time are labelled accordingly.
+The asset chart uses Yahoo OHLC without automatic dividend adjustment. The session summary and prior close come from the same provider. A quote-only fallback does not create historical bars or session values. No additional paid service is required.
 
 ## Product role
 
