@@ -24,6 +24,7 @@ import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
 import { MarketDirectory } from "./MarketDirectory";
 import { AssetResearch, assetTitle } from "./AssetResearch";
+import { PriceChart, SessionDetails } from "./PriceChart";
 import {
   createSession,
   createAlert,
@@ -252,22 +253,26 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const chartDate = lastBar && (lastBar.length === 10
     ? new Date(lastBar).toLocaleDateString("ru-RU", { timeZone: "UTC" })
     : `${new Date(lastBar).toLocaleString("ru-RU", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })} UTC`);
-  const periods = [["1Д", "1d"], ["1Н", "5d"], ["1М", "1mo"], ["3М", "3mo"], ["1Г", "1y"], ["5Л", "5y"]];
+  const dayChange = asset?.day_change_pct;
+  const priorClose = asset?.session?.previous_close;
+  const dayDelta = asset && priorClose != null ? asset.price - priorClose : null;
   return (
     <>
       <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
         <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange, asset?.currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
-        <div className="asset-quote"><strong>{loading ? "…" : displayPrice}</strong><Change tone={toneFor(asset?.change_pct)}><TrendingUp size={15} /> {fmtChange(asset?.change_pct)}</Change></div>
-        <p className="freshness"><Clock3 size={13} /> {asset ? (asset.history.length ? "Yahoo Finance" : "Резервная котировка Finnhub / Twelve Data") : loading ? "Загружаем котировку…" : "Котировка временно недоступна"}
+        <div className="asset-quote"><strong>{loading && !asset ? "…" : displayPrice}</strong>
+          {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${fmtPrice(dayDelta, asset?.currency ?? "")} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
+          {ticker !== "^TNX" && isIndex && dayChange != null && <Change tone={toneFor(dayChange)}>{dayDelta != null
+            ? `${dayDelta > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(dayDelta)} п. · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
+        </div>
+        <p className="freshness"><Clock3 size={13} /> {asset ? asset.source || (preview ? "Демонстрационные данные" : "Источник котировки не указан") : loading ? "Загружаем котировку…" : "Котировка временно недоступна"}
           {chartDate ? ` · последний бар: ${chartDate}` : asset && " · время котировки неизвестно"}
         </p>
       </section>
-      <section className="panel chart-panel asset-chart"><MarketChart values={asset?.history}/><div className="periods">{periods.map(([label, value]) => <button className={period === value ? "active" : ""} onClick={() => onPeriod(value)} key={value}>{label}</button>)}</div></section>
-      {!isIndex && tab === "context" && <div className="metric-grid">
-        {[['Капитализация', asset?.market_cap ? new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 2 }).format(asset.market_cap) : '—'], ['P/E', asset?.trailing_pe?.toFixed(2) ?? '—'], ['52 недели', asset?.fifty_two_week_low != null && asset?.fifty_two_week_high != null ? `${fmtPrice(asset.fifty_two_week_low, asset.currency)}–${fmtPrice(asset.fifty_two_week_high, asset.currency)}` : '—'], ['Объём', asset?.volume ? new Intl.NumberFormat('ru-RU', { notation: 'compact' }).format(asset.volume) : '—']].map(([label, value]) => <div className="metric" key={label}><small>{label}</small><strong>{value}</strong></div>)}
-      </div>}
+      <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>
+      {asset && <SessionDetails asset={asset} isIndex={isIndex}/>}
       <div className="directory-filters" aria-label="Аналитика по активу">{tabs.map(([id, label]) =>
         <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}>{label}</button>)}</div>
       {tab === "context" && ticker === "^GSPC" && <p className="directory-note">Индекс крупных компаний США. Уровень индекса отображается в пунктах.</p>}
@@ -369,7 +374,7 @@ function App() {
   const [selectedTicker, setSelectedTicker] = useState("AAPL");
   const [marketDetail, setMarketDetail] = useState(false);
   const [previewFavorites, setPreviewFavorites] = useState<string[]>([]);
-  const [assetPeriod, setAssetPeriod] = useState("1mo");
+  const [assetPeriod, setAssetPeriod] = useState("1d");
   const [asset, setAsset] = useState<AssetDetail | null>(null);
   const [assetLoading, setAssetLoading] = useState(false);
   const [authStatus, setAuthStatus] = useState<"loading" | "ready" | "failed">(
@@ -448,6 +453,7 @@ function App() {
   };
   const selectAsset = (ticker: string) => {
     setAsset(null);
+    setAssetPeriod("1d");
     setSelectedTicker(ticker);
     setMarketDetail(true);
     setScreen("markets");
@@ -466,6 +472,17 @@ function App() {
   const primary = nav.some(item => item.id === screen) ? screen as PrimaryScreen : null;
   const name = sessionUser?.first_name;
   const previewAsset: AssetDetail | null = preview ? { symbol: "AAPL", name: "Apple", price: 284.31, change_pct: 1.18, history: [271,274,272,278,281,284.31], exchange: "NASDAQ", currency: "USD", market_cap: 4.23e12, trailing_pe: 38.6, forward_pe: 32.1, fifty_two_week_low: 164, fifty_two_week_high: 288, volume: 48200000, sector: "Technology", industry: "Consumer Electronics", beta: 1.2, recommendation: "buy", target_mean_price: 292 } : null;
+  if (previewAsset && assetPeriod === "1d") {
+    previewAsset.interval = "15m";
+    previewAsset.bars = [279, 280.5, 277.8, 278.5, 281, 282.3, 281.1, 283, 282, 284.31].map((close, i, values) => ({
+      time: new Date(Date.UTC(2026, 11, 8, 14, 30 + 15 * i)).toISOString(),
+      close, open: values[i - 1] ?? 278, high: Math.max(close, values[i - 1] ?? 278) + .4,
+      low: Math.min(close, values[i - 1] ?? 278) - .4, volume: 1_000_000 + i * 120_000,
+    }));
+    previewAsset.session = { date: "2026-12-08", close: 284.31, previous_close: 281,
+      open: 278, high: 284.71, low: 277.4, volume: 15_400_000 };
+    previewAsset.day_change_pct = (284.31 / 281 - 1) * 100;
+  }
   const updateAlerts = (alerts: PersonalOverview["alerts"]) => setOverview(current => current ? { ...current, alerts } : current);
 
   return (

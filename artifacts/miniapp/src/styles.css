@@ -18,6 +18,30 @@
 html { background: var(--bg); }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--bg); }
 
+.terminal-chart { padding: 10px 0 0; background: #111922; overflow: hidden; }
+.terminal-chart-periods, .terminal-chart-tools { display: flex; align-items: center; gap: 6px; padding: 4px 12px 8px; }
+.terminal-chart-periods { overflow-x: auto; scrollbar-width: thin; }
+.terminal-chart-tools { color: #a9b5c3; }
+.terminal-chart-tools small { margin-left: auto; font-size: 11px; }
+.terminal-chart-periods button, .terminal-chart-tools button, .terminal-chart-readout button {
+  min-height: 34px; padding: 5px 9px; border: 1px solid transparent; border-radius: 6px;
+  white-space: nowrap; background: transparent; color: #bbc8d6; font-size: 12px; cursor: pointer;
+}
+.terminal-chart-periods button[aria-pressed=true], .terminal-chart-tools button[aria-pressed=true] { border-color: #52779e; background: #22354a; color: #e0efff; }
+.terminal-chart-tools button:disabled { opacity: .46; cursor: default; }
+.terminal-price-canvas { display: block; width: 100%; height: clamp(245px, 60vw, 350px); touch-action: none; cursor: crosshair; }
+.terminal-price-canvas:focus-visible { outline: 2px solid #8cc9ff; outline-offset: -2px; }
+.terminal-chart-empty { min-height: 174px; display: grid; place-items: center; padding: 16px; margin: 0; text-align: center; color: #bbc8d6; }
+.terminal-chart-readout { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px; min-height: 36px; padding: 6px 12px; color: #bbc8d6; font: 11px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.terminal-chart-readout button { margin-left: auto; min-height: 25px; padding: 1px 5px; }
+.terminal-session { margin: 13px 0; padding: 12px; font-variant-numeric: tabular-nums; }
+.terminal-session-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 5px; }
+.terminal-session-heading h3, .terminal-session dl { margin: 0; }
+.terminal-session-heading small, .terminal-session dt { color: #a9b5c3; font-size: 12px; }
+.terminal-session dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 0 14px; }
+.terminal-session dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid #293643; }
+.terminal-session dd { margin: 0; font-size: 13px; white-space: nowrap; }
+
 .market-directory { display: grid; gap: 20px; }
 .market-directory h1 { margin: 0; font-size: clamp(30px, 8vw, 42px); letter-spacing: -.05em; }
 .market-directory h2 { margin: 0; font-size: 16px; }
