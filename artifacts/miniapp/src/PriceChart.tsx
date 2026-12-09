@@ -139,12 +139,12 @@ export function PriceChart({ asset, period, loading, onPeriod }: {
   useEffect(() => {
     if (!canvas.current || bars.length < 2 || loading) return;
     const node = canvas.current;
-    const redraw = () => draw(node, bars, mode, study, picked, period === "1d" ? asset?.session?.previous_close : null);
+      const redraw = () => draw(node, bars, mode, study, picked, period === "1d" && asset?.interval !== "1d" ? asset?.session?.previous_close : null);
     redraw();
     const observer = new ResizeObserver(redraw);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [asset?.session?.previous_close, bars, loading, mode, period, picked, study]);
+  }, [asset?.interval, asset?.session?.previous_close, bars, loading, mode, period, picked, study]);
 
   function scrub(event: PointerEvent<HTMLCanvasElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -160,11 +160,12 @@ export function PriceChart({ asset, period, loading, onPeriod }: {
     <div className="terminal-chart-periods" aria-label="Период графика">
       {periods.map(([label, id]) => <button key={id} onClick={() => onPeriod(id)} aria-pressed={period === id}>{label}</button>)}
     </div>
-    <div className="terminal-chart-tools">
+    {bars.length > 1 && <div className="terminal-chart-tools">
       <button disabled={!candleAvailable} aria-pressed={mode === "candles"} onClick={() => setMode(mode === "line" ? "candles" : "line")}>Свечи</button>
       <button disabled={bars.length < 20} aria-pressed={study} onClick={() => setStudy(value => !value)}>SMA 20</button>
       {bars.length > 1 && <small>{asset?.interval} · {bars[0].time.length > 10 ? "UTC" : "даты торгов"}</small>}
-    </div>
+    </div>}
+    {asset?.chart_note && <p className="terminal-chart-note" role="status">{asset.chart_note}</p>}
     {loading ? <p className="terminal-chart-empty" role="status">Загружаем выбранный период…</p> : bars.length > 1 ? <>
       <canvas ref={canvas} className="terminal-price-canvas" tabIndex={0} role="slider" aria-label="Выбор бара графика"
         aria-valuemin={1} aria-valuemax={bars.length} aria-valuenow={(picked[0] ?? bars.length - 1) + 1}
@@ -198,15 +199,19 @@ export function PriceChart({ asset, period, loading, onPeriod }: {
 
 export function SessionDetails({ asset, isIndex }: { asset: AssetDetail; isIndex: boolean }) {
   const session = asset.session;
-  const items = [
-    ["Открытие", show(session?.open)], ["Максимум", show(session?.high)], ["Минимум", show(session?.low)],
-    ["Пред. закрытие", show(session?.previous_close)], ["Объём", volumeLabel(session?.volume)],
-    ["Средний объём", volumeLabel(asset.average_volume)],
-    ["52 нед. максимум", show(asset.fifty_two_week_high)], ["52 нед. минимум", show(asset.fifty_two_week_low)],
-    ...(!isIndex ? [["Капитализация", volumeLabel(asset.market_cap)], ["P/E", show(asset.trailing_pe)], ["EPS", show(asset.eps)]] : []),
+  const columns = [
+    [["Открытие", show(session?.open)], ["Макс.", show(session?.high)], ["Мин.", show(session?.low)]],
+    [["Пред. закр.", show(session?.previous_close)], ["Объём", volumeLabel(session?.volume)], ["Ср. объём", volumeLabel(asset.average_volume)]],
+    [["52 нед. макс.", show(asset.fifty_two_week_high)], ["52 нед. мин.", show(asset.fifty_two_week_low)],
+      ...(!isIndex ? [["Капитализация", volumeLabel(asset.market_cap)]] : [])],
+    ...(!isIndex ? [[["P/E", show(asset.trailing_pe)], ["EPS", show(asset.eps)]]] : []),
   ];
+  const visible = columns.filter(column => column.some(([, value]) => value !== "—"));
+  if (!visible.length) return null;
   return <section className="panel terminal-session" aria-label="Показатели инструмента">
     <div className="terminal-session-heading"><h3>Торговая сессия</h3>{session && <small>{utcDate.format(new Date(session.date))}</small>}</div>
-    <dl>{items.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+    <div className="terminal-session-columns">{visible.map((column, i) => <dl key={i}>
+      {column.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+    </dl>)}</div>
   </section>;
 }

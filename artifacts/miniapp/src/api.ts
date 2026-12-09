@@ -55,6 +55,7 @@ export interface AssetDetail extends LiveQuote {
   bars?: PriceBar[];
   interval?: string;
   source?: string;
+  chart_note?: string;
   session?: {
     date: string; close: number; previous_close: number | null;
     open: number | null; high: number | null; low: number | null; volume: number | null;

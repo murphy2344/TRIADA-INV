@@ -33,6 +33,7 @@ and data provenance first, then the research relevant to its asset class.
 The chart displays the last bar's date for daily and weekly data, or its timestamp for intraday data.
 Fallback quotes with an unknown observation time are labelled accordingly.
 The asset chart uses Yahoo OHLC without automatic dividend adjustment. The session summary and prior close come from the same provider. A quote-only fallback does not create historical bars or session values. No additional paid service is required.
+During Yahoo outages the chart can use Coinbase Exchange spot history for supported USD crypto pairs, or Twelve Data and Alpha Vantage history on available instruments. The UI identifies the fallback venue and resolution and labels a daily substitute for an unavailable intraday chart. SPY remains a distinct fund when linked from S&P 500. The trading session summary uses a compact horizontal layout.
 
 ## Product role
 

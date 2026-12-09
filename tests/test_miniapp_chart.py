@@ -1,6 +1,8 @@
 import unittest
+from unittest.mock import patch
 
 from modules.miniapp_chart import session_summary
+from modules import miniapp_market
 
 
 def bar(day, opening, close, volume):
@@ -12,6 +14,23 @@ def bar(day, opening, close, volume):
 
 
 class ChartSummaryTests(unittest.TestCase):
+    def test_asset_keeps_daily_fallback_resolution_and_source(self):
+        daily = [
+            {**bar("2026-12-07", 100, 103, 200), "time": "2026-12-07"},
+            {**bar("2026-12-08", 103, 105, 250), "time": "2026-12-08"},
+        ]
+        with (
+            patch.object(miniapp_market, "_CACHE", {}),
+            patch.object(miniapp_market.miniapp_chart, "history", return_value=[]),
+            patch.object(miniapp_market.miniapp_history, "fallback", return_value=(daily, daily, "Alpha Vantage", "1d")),
+            patch.object(miniapp_market.charting, "_fetch_yfinance_info", return_value=None),
+        ):
+            result = miniapp_market.asset("SPY", "1d")
+        self.assertEqual(result["source"], "Alpha Vantage")
+        self.assertEqual(result["interval"], "1d")
+        self.assertEqual(result["session"]["previous_close"], 103)
+        self.assertIn("дневные", result["chart_note"])
+
     def test_intraday_uses_previous_session_even_when_daily_already_has_today(self):
         then = bar("2026-12-07", 100, 103, 200)
         today = bar("2026-12-08", 102, 110, 50)

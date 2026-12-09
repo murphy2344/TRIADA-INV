@@ -272,6 +272,8 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
         </p>
       </section>
       <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>
+      {!loading && ticker === "^GSPC" && (asset?.bars?.length ?? 0) < 2 &&
+        <button className="text-action" onClick={() => onSelect("SPY")}>Открыть график фонда SPY</button>}
       {asset && <SessionDetails asset={asset} isIndex={isIndex}/>}
       <div className="directory-filters" aria-label="Аналитика по активу">{tabs.map(([id, label]) =>
         <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}>{label}</button>)}</div>
