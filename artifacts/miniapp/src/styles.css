@@ -214,28 +214,34 @@ h1,h2,h3,p { margin-top: 0; }
   background: #000000;
 }
 .session-splash-stage {
-  width: min(200px, 85vw, 85vh);
+  width: min(320px, 88vw, 85vh);
   transition-property: opacity;
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 .session-splash-stage.is-leaving { opacity: 0; }
-.session-splash-mark { opacity: 0; }
-.session-splash-mark.is-visible {
-  animation: splash-fallback-reveal 1.3s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
+.session-splash-mark { position: relative; }
+.session-splash-symbol, .session-splash-name { opacity: 0; }
+/* Crop two layers of the original artwork at the gap between the mark and wordmark. */
+.session-splash-symbol { clip-path: inset(0 0 42% 0); }
+.session-splash-name { position: absolute; inset: 0; clip-path: inset(58% 0 0 0); }
 .session-splash-mark img {
   display: block;
   width: 100%;
   height: auto;
   filter: contrast(1.08);
 }
-.session-splash-mark.is-visible img {
-  animation: splash-breathe 3s 1.5s ease-in-out infinite;
+.session-splash-mark.is-visible .session-splash-symbol {
+  animation: splash-fallback-reveal 2.2s cubic-bezier(0.33, 0, 0.25, 1) both;
+}
+.session-splash-mark.is-visible .session-splash-name {
+  animation: splash-name-reveal 1.35s 2.35s ease-in-out both;
+}
+.session-splash-mark.is-visible {
+  animation: splash-breathe 3s 3.9s ease-in-out infinite;
 }
 @supports ((mask-image: linear-gradient(black, transparent)) or (-webkit-mask-image: linear-gradient(black, transparent))) {
-  .session-splash-mark.is-visible {
+  .session-splash-mark.is-visible .session-splash-symbol {
     opacity: 1;
-    /* The mask is oversized so the entire image starts hidden and finishes visible. */
     -webkit-mask-image: linear-gradient(45deg, black 42%, transparent 58%);
     mask-image: linear-gradient(45deg, black 42%, transparent 58%);
     -webkit-mask-size: 260% 260%;
@@ -261,14 +267,23 @@ h1,h2,h3,p { margin-top: 0; }
   from { opacity: 0; transform: scale(.96); }
   to { opacity: 1; transform: scale(1); }
 }
+@keyframes splash-name-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @keyframes splash-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: .8; }
 }
 @media (prefers-reduced-motion: reduce) {
   .session-splash-stage { transition-property: none; }
-  .session-splash-mark.is-visible, .session-splash-mark.is-visible img { animation: none; opacity: 1; }
-  .session-splash-mark.is-visible { -webkit-mask-image: none; mask-image: none; }
+  .session-splash-mark.is-visible,
+  .session-splash-mark.is-visible .session-splash-symbol,
+  .session-splash-mark.is-visible .session-splash-name { animation: none; opacity: 1; }
+  .session-splash-mark.is-visible .session-splash-symbol {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
 }
 
 @media (min-width: 760px) {
