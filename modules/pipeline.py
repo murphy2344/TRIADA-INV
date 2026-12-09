@@ -556,7 +556,7 @@ async def run_leaders(bot, admin_id: str = None) -> int:
     """Global top movers across supported international markets."""
     try:
         from modules import market_screener
-        movers = await asyncio.to_thread(market_screener.scan_top_movers)
+        movers = await market_screener.scan_top_movers()
         if not movers:
             logger.info("run_leaders: no global top movers available")
             return 0
