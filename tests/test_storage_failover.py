@@ -210,6 +210,27 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await storage.get_recent_titles(), ["headline"])
         self.assertEqual((await storage.get_accuracy_stats())["correct"], 1)
 
+    async def test_legacy_recommendations_checkpoint_reconciles_after_schema_upgrade(self):
+        table = "recommendations"
+        token, blob = await failover.fields(table, "token", "base")
+        old = failover.unpack(blob)
+        old["columns"].remove("evaluated_at")
+        await failover.change(table, token, base=failover.pack(old))
+
+        with self.outage():
+            await storage.save_recommendation("NVDA", "legacy checkpoint", "long", 100)
+            signal, = await storage.get_recent_recommendations()
+            self.assertIsNone(signal["evaluated_at"])
+            await storage.update_recommendation_result(
+                signal["id"], 105, True, 5, evaluated_at="2025-01-02T13:00:00+00:00",
+            )
+
+        await storage.init_db()
+        result, = await storage.get_recent_recommendations()
+        self.assertEqual(result["pnl_percent"], 5)
+        self.assertIsNotNone(result["evaluated_at"])
+        self.assertEqual((await storage.get_accuracy_stats(fixed_horizon=True))["correct"], 1)
+
     async def test_published_news_checkpoint_uses_recent_window(self):
         with psycopg.connect(self.dsn) as pg:
             pg.execute(
