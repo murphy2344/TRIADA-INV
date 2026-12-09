@@ -49,15 +49,13 @@ def session_summary(daily, intraday=()):
     date = latest["session_date"]
     prior = next((bar["close"] for bar in reversed(daily) if bar["session_date"] < date), None)
     daily_bar = next((bar for bar in reversed(daily) if bar["session_date"] == date), None)
-    trade_bars = [bar for bar in intraday if bar["session_date"] == date]
-    if not trade_bars and daily_bar:
-        trade_bars = [daily_bar]
+    trade_bars = [daily_bar] if daily_bar else [bar for bar in intraday if bar["session_date"] == date]
     highs = [bar["high"] for bar in trade_bars if bar["high"] is not None]
     lows = [bar["low"] for bar in trade_bars if bar["low"] is not None]
     volumes = [bar["volume"] for bar in trade_bars if bar["volume"] is not None]
     return {
-        "date": date, "close": latest["close"], "previous_close": prior,
-        "open": daily_bar["open"] if daily_bar else (trade_bars[0]["open"] if trade_bars else None),
+        "date": date, "close": daily_bar["close"] if daily_bar else latest["close"], "previous_close": prior,
+        "open": trade_bars[0]["open"] if trade_bars else None,
         "high": max(highs) if highs else None,
         "low": min(lows) if lows else None,
         "volume": sum(volumes) if volumes and len(volumes) == len(trade_bars) else None,
