@@ -252,3 +252,40 @@ export async function createAlert(initData: string, ticker: string, targetPrice:
 export async function deleteAlert(initData: string, alertId: number) {
   return apiRequest<{ ok: true; alerts: UserAlert[] }>(`/api/miniapp/alerts/${alertId}`, initData, { method: "DELETE" });
 }
+
+export type MarketMoodData = {
+  label: string;
+  date: string | null;
+  spy: { change_pct: number } | null;
+  vix: { change_pct: number } | null;
+  sectors: { rising: number; falling: number; total: number };
+};
+
+export type ValuedPosition = {
+  ticker: string;
+  quantity: number;
+  average: number;
+  currency: string | null;
+  price: number | null;
+  observed_at?: string | null;
+  value_usd: number | null;
+  fx: { rate: number; date: string | null } | null;
+};
+
+export function getMarketMood(initData: string, signal: AbortSignal) {
+  return apiRequest<MarketMoodData>("/api/miniapp/market-mood", initData, { signal });
+}
+
+export async function getPortfolioValuation(initData: string, signal: AbortSignal) {
+  const positions: ValuedPosition[] = [];
+  let total = 0;
+  do {
+    const page = await apiRequest<{ positions: ValuedPosition[]; total_positions: number }>(
+      `/api/miniapp/portfolio-valuation?offset=${positions.length}`, initData, { signal },
+    );
+    total = page.total_positions;
+    if (!page.positions.length) break;
+    positions.push(...page.positions);
+  } while (positions.length < total);
+  return { positions, total };
+}

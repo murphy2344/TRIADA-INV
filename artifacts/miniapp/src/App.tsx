@@ -26,6 +26,7 @@ import { MarketDirectory } from "./MarketDirectory";
 import { AssetResearch, assetTitle } from "./AssetResearch";
 import { PriceChart, SessionDetails } from "./PriceChart";
 import { formatQuote, quoteCurrency } from "./marketFormat";
+import { affectedSymbols, filterStories, launchAsset, type NewsFilter } from "./marketJourney";
 import {
   createSession,
   createAlert,
@@ -33,6 +34,9 @@ import {
   getAnalytics,
   getAsset,
   getMarket,
+  getMarketMood,
+  getPortfolioValuation,
+  getTerminalSection,
   getNews,
   getPersonalOverview,
   getTrackRecord,
@@ -40,6 +44,8 @@ import {
   updateWatchlist,
   type AssetDetail,
   type LiveQuote,
+  type MarketMoodData,
+  type ValuedPosition,
   type NewsStory,
   type PersonalOverview,
   type SectorPerformance,
@@ -87,7 +93,7 @@ const screenTitles: Record<Screen, string> = {
 
 function parseLaunchTarget(target: string | null): Screen {
   if (!target) return "home";
-  if (target.startsWith("asset_") || target.startsWith("chart_")) return "markets";
+  if (launchAsset(target)) return target.startsWith("alert_") ? "alerts" : "markets";
   if (target.startsWith("news_")) return "news";
   if (target.startsWith("track_")) return "history";
   return "home";
@@ -156,10 +162,50 @@ const fmtPrice = (value: number | null | undefined, currency = "USD") => value =
 const fmtChange = (value: number | null | undefined) => value == null ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
 const toneFor = (value: number | null | undefined): Tone => value == null ? "neutral" : value >= 0 ? "positive" : "negative";
 
-function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stories, preview, selectAsset }: {
+function OverviewMood({ initData, preview }: { initData: string; preview: boolean }) {
+  const [mood, setMood] = useState<MarketMoodData | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (preview) return;
+    const controller = new AbortController();
+    getMarketMood(initData, controller.signal).then(result => {
+      if (!controller.signal.aborted) setMood(result);
+    }).catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [initData, preview]);
+
+  return <details className="market-mood">
+    <summary><small>Настроение рынка США</small><strong>{mood?.label ?? (preview ? "Пример" : error ? "Недоступно" : "Загрузка…")}</strong></summary>
+    <div className="mood-details">
+      {mood && <>
+        <span>SPY <b>{fmtChange(mood.spy?.change_pct)}</b></span>
+        <span>VIX <b>{fmtChange(mood.vix?.change_pct)}</b></span>
+        <span>Секторы в плюсе <b>{mood.sectors.total ? `${mood.sectors.rising} из ${mood.sectors.total}` : "—"}</b></span>
+        <small>{mood.date ? `Бар за ${new Date(mood.date).toLocaleDateString("ru-RU", { timeZone: "UTC" })} · Yahoo Finance` : "Дата данных неизвестна"}</small>
+      </>}
+      {!mood && <small>{preview ? "SPY, VIX и динамика отраслевых ETF" : error ? "Показатели временно недоступны" : "Загружаем данные…"}</small>}
+    </div>
+  </details>;
+}
+
+function UpcomingEvent({ initData }: { initData: string }) {
+  const [event, setEvent] = useState<{ name: string; date: string }>();
+  useEffect(() => {
+    if (!initData) return;
+    const controller = new AbortController();
+    getTerminalSection(initData, "MARKET", "calendar", controller.signal).then(data => {
+      if (!controller.signal.aborted) setEvent(data.events?.[0]);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [initData]);
+  return event ? <div className="overview-event"><Clock3 size={15}/><span><b>Ближайшее событие</b> {event.name}</span>
+    <time dateTime={event.date}>{new Date(event.date).toLocaleDateString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short" })}</time></div> : null;
+}
+
+function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stories, preview, initData, selectAsset }: {
   open: (screen: Screen) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[];
   benchmark: AssetDetail | null; chartLoading: boolean; stories: NewsStory[];
-  preview: boolean; selectAsset: (ticker: string) => void;
+  preview: boolean; initData: string; selectAsset: (ticker: string) => void;
 }) {
   const liveWatchlist = overview?.watchlist ?? [];
   const visibleQuotes: LiveQuote[] = liveQuotes.length ? liveQuotes.slice(0, 5) : preview ? quotes.map(q => ({ symbol: q.symbol, price: Number(q.price.replace(/[^0-9.]/g, "")), change_pct: Number(q.change.replace("−", "-").replace("%", "")), history: [] })) : [];
@@ -172,14 +218,16 @@ function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stori
   const observed = lead?.observed_at && new Date(lead.observed_at).toLocaleDateString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short" });
   const periodChanges = visibleQuotes.flatMap(item => item.change_pct == null ? [] : [item.change_pct]);
   const averageChange = periodChanges.length ? periodChanges.reduce((sum, value) => sum + value, 0) / periodChanges.length : null;
-  const leadStory = stories[0];
+  const leadStory = stories.find(story => story.analysis?.impact_level === "high") ?? stories[0];
   return (
     <>
       <section className="hero">
-        <div>
-          <h1>Рынок сегодня</h1>
-          <p>{averageChange == null ? (chartLoading ? "Загружаем котировки…" : "Изменения за период пока недоступны.") : averageChange >= 0 ? "Основные отслеживаемые активы торгуются преимущественно в плюсе." : "В основных отслеживаемых активах преобладает снижение."}</p>
-        </div>
+        <h1>Рынок сегодня</h1>
+        <OverviewMood initData={initData} preview={preview} />
+        {leadStory && <button className="overview-catalyst" onClick={() => open("news")}>
+          <span><small>{leadStory.analysis?.impact_level === "high" ? "Важное событие" : "Последняя новость"}</small><b>{leadStory.title}</b></span><ChevronRight size={17} />
+        </button>}
+        <UpcomingEvent initData={initData} />
       </section>
 
       <div className="quote-strip">
@@ -308,26 +356,90 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   );
 }
 
-function NewsScreen({ stories, overview }: { stories: NewsStory[]; overview: PersonalOverview | null }) {
-  const [filter, setFilter] = useState("all");
-  const owned = new Set([...(overview?.watchlist ?? []), ...(overview?.portfolio.map(item => item.ticker) ?? [])]);
-  const visible = stories.filter(story => {
-    if (filter === "all" || filter === "markets") return true;
-    const assets = Array.isArray(story.analysis?.affected_assets) ? story.analysis?.affected_assets as string[] : [];
-    return assets.some(ticker => owned.has(ticker));
-  });
-  return <><div className="filter-row">{[["all","Все"],["markets","Рынки"],["watchlist","Watchlist"],["portfolio","Портфель"]].map(([id,label]) => <button className={filter === id ? "active" : ""} onClick={() => setFilter(id)} key={id}>{label}</button>)}</div><div className="event-timeline">{visible.length ? visible.map((story) => { const analysis = story.analysis ?? {}; const assets = Array.isArray(analysis.affected_assets) ? analysis.affected_assets as string[] : []; const impact = String(analysis.impact_level ?? "новость"); return <article className="event-card" key={story.id}><div className="timeline-dot" /><div className="news-meta"><span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>{impact.toUpperCase()}</span><span>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "время не указано"}</span></div><h2>{story.title}</h2><p>{story.summary}</p><div className="ticker-row">{assets.slice(0, 5).map(t => <span key={t}>{t}</span>)}<span className="source">{story.source} · {story.source_count} ист.</span></div>{story.url && <button className="event-more" onClick={() => window.open(story.url, "_blank", "noopener,noreferrer")}>Открыть источник <ChevronRight size={16} /></button>}</article>; }) : <div className="empty-state">В этой категории свежих новостей нет.</div>}</div></>;
+const previewStories: NewsStory[] = [{
+  id: "preview-nvda", title: "Пример новости о NVIDIA", summary: "Так выглядит событие в ленте TRIADA.",
+  source: "Демонстрация", url: "", published_at: "", source_count: 1, status: "preview",
+  analysis: { ticker: "NVDA", impact_level: "high", impact_text: "В рабочей ленте здесь будет объяснение, на что влияет событие." },
+}, {
+  id: "preview-spy", title: "Пример новости рынка США", summary: "Эта карточка связана с фондом SPY.",
+  source: "Демонстрация", url: "", published_at: "", source_count: 1, status: "preview",
+  analysis: { ticker: "SPY", impact_level: "medium" },
+}];
+
+function NewsScreen({ stories, overview, onSelect }: {
+  stories: NewsStory[]; overview: PersonalOverview | null; onSelect: (ticker: string) => void;
+}) {
+  const [filter, setFilter] = useState<NewsFilter>("all");
+  const filters: [NewsFilter, string][] = [["all", "Все"], ["watchlist", "Избранное"], ["portfolio", "Портфель"]];
+  const visible = filterStories(stories, filter, overview);
+  return <>
+    <div className="filter-row">{filters.map(([id, label]) => <button key={id}
+      className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div>
+    <div className="event-timeline">{visible.length ? visible.map(story => {
+      const analysis = story.analysis ?? {};
+      const impact = analysis.impact_level;
+      const explanation = typeof analysis.impact_text === "string" ? analysis.impact_text : "";
+      const sourceUrl = /^https?:\/\//i.test(story.url) ? story.url : "";
+      return <article className="event-card" key={story.id}>
+        <div className="news-meta">
+          <span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>
+            {impact === "high" ? "Высокое влияние" : impact === "medium" ? "Среднее влияние" : "Новость"}
+          </span>
+          <time dateTime={story.published_at ?? undefined}>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "Время неизвестно"}</time>
+        </div>
+        <h2>{story.title}</h2><p>{story.summary}</p>
+        <div className="ticker-row">{affectedSymbols(story).slice(0, 5).map(symbol =>
+          <button type="button" className="ticker-link" key={symbol} onClick={() => onSelect(symbol)}>{symbol} <ChevronRight size={12}/></button>)}</div>
+        {explanation && <p className="news-impact"><b>Почему важно</b> {explanation}</p>}
+        {sourceUrl ? <a className="event-more" href={sourceUrl} target="_blank" rel="noopener noreferrer">
+          {story.source || "Источник"} <ChevronRight size={16} /></a> : <span className="source">{story.source}</span>}
+      </article>;
+    }) : <div className="empty-state">{filter !== "all" && !overview ? "Загружаем ваш список активов…" : "В этой категории свежих новостей нет."}</div>}</div>
+  </>;
 }
 
-function PortfolioScreen({ overview, liveQuotes }: { overview: PersonalOverview | null; liveQuotes: LiveQuote[] }) {
+function PortfolioScreen({ overview, initData, onSelect }: {
+  overview: PersonalOverview | null; initData: string; onSelect: (ticker: string) => void;
+}) {
+  const [valued, setValued] = useState<{ positions: ValuedPosition[]; total: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!overview) return;
+    const controller = new AbortController();
+    getPortfolioValuation(initData, controller.signal).then(result => {
+      if (!controller.signal.aborted) setValued(result);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [initData, overview, revision]);
   if (overview) {
-    const valued = overview.portfolio.map(position => ({ position, quote: liveQuotes.find(item => item.symbol === position.ticker) }));
-    const total = valued.reduce((sum, item) => sum + (item.quote?.price ?? 0) * item.position.quantity, 0);
-    const cost = valued.reduce((sum, item) => sum + item.position.avg_price * item.position.quantity, 0);
-    const complete = valued.length > 0 && valued.every(item => item.quote);
-    const pnl = complete ? total - cost : null;
-    const pnlPct = pnl != null && cost ? pnl / cost * 100 : null;
-    return <><section className="portfolio-total"><span className="eyebrow">ВАШ ПОРТФЕЛЬ</span><h1>{complete ? fmtPrice(total) : `${overview.portfolio.length} позиций`}</h1>{pnl != null && <Change tone={toneFor(pnl)}>{pnl >= 0 ? <TrendingUp size={15}/> : <TrendingDown size={15}/>} {fmtPrice(pnl)} · {fmtChange(pnlPct)}</Change>}<p>Позиции Neon · котировки с provider failover</p></section><section><SectionHeader title="Позиции" /><div className="list-panel">{valued.length === 0 ? <div className="empty-state">Портфель пока пуст</div> : valued.map(({position, quote}) => { const positionPnl = quote ? (quote.price - position.avg_price) / position.avg_price * 100 : null; return <div className="asset-row" key={position.ticker}><span className="asset-logo">{position.ticker[0]}</span><span className="asset-name"><b>{position.ticker}</b><small>{position.quantity} шт. · средняя {fmtPrice(position.avg_price)}</small></span><span className="asset-price"><b>{quote ? fmtPrice(quote.price * position.quantity) : "—"}</b><Change tone={toneFor(positionPnl)}>{fmtChange(positionPnl)}</Change></span></div>; })}</div></section>{!complete && valued.length > 0 && <section className="panel explainer"><Clock3 size={20}/><div><b>Часть котировок временно недоступна</b><p>TRIADA не считает неполную стоимость и не показывает выдуманный P&amp;L.</p></div></section>}</>;
+    const rows = valued?.positions ?? [];
+    const complete = valued && valued.total > 0 && rows.length === valued.total
+      && new Set(rows.map(item => item.ticker)).size === rows.length && rows.every(item => item.value_usd != null);
+    const total = complete ? rows.reduce((sum, item) => sum + (item.value_usd ?? 0), 0) : null;
+    return <>
+      <section className="portfolio-total"><span className="eyebrow">Стоимость портфеля · USD</span>
+        <h1>{total == null ? "—" : fmtPrice(total)}</h1>
+        <p>{failed ? "Оценка временно недоступна." : !valued ? "Проверяем котировки и курсы…" :
+          !valued.total ? "В портфеле пока нет позиций." : complete ? "Пересчёт по последним доступным курсам." :
+          "Для полной оценки нужны подтверждённые котировки и курсы всех позиций."}</p>
+        {failed && <button className="text-action" onClick={() => { setFailed(false); setRevision(value => value + 1); }}>Повторить</button>}
+      </section>
+      <section><SectionHeader title="Позиции" /><div className="list-panel">
+        {(rows.length ? rows : overview.portfolio.map(item => ({
+          ticker: item.ticker, quantity: item.quantity, average: item.avg_price, currency: null, price: null, fx: null,
+        }))).map(item => {
+          const pnl = item.price != null && item.average > 0 ? (item.price / item.average - 1) * 100 : null;
+          return <button className="asset-row" key={item.ticker} onClick={() => onSelect(item.ticker)}>
+            <span className="asset-logo">{item.ticker[0]}</span>
+            <span className="asset-name"><b>{item.ticker}</b><small>{item.quantity} шт. · средняя {item.currency ? fmtPrice(item.average, item.currency) : "—"}</small>
+              {item.fx?.date && <small>{item.currency}/USD {item.fx.rate.toLocaleString("ru-RU", { maximumFractionDigits: 6 })} · {item.fx.date}</small>}</span>
+            <span className="asset-price"><b>{item.currency && item.price != null ? fmtPrice(item.price * item.quantity, item.currency) : "—"}</b>
+              <Change tone={toneFor(pnl)}>{pnl == null ? "—" : `${fmtChange(pnl)} · ${item.currency}`}</Change></span>
+          </button>;
+        })}
+      </div></section>
+    </>;
   }
   return <><section className="portfolio-total"><span className="eyebrow">СТОИМОСТЬ ПОРТФЕЛЯ</span><h1>$24 680.42</h1><Change tone="positive"><TrendingUp size={15} /> +$1 284.10 · 5.49%</Change><p>Демонстрационный портфель</p></section><section className="panel allocation"><SectionHeader title="Распределение" /><div className="allocation-bar"><span style={{ width: '48%' }} /><span style={{ width: '29%' }} /><span style={{ width: '15%' }} /><span style={{ width: '8%' }} /></div><div className="legend"><span><i className="blue" />Технологии 48%</span><span><i className="purple" />ETF 29%</span><span><i className="gold" />Золото 15%</span><span><i className="grey" />Cash 8%</span></div></section><section><SectionHeader title="Позиции" /><div className="list-panel">{[{s:'AAPL',n:'12 акций',p:'$3 411.72',c:'+8.4%',up:true},{s:'NVDA',n:'18 акций',p:'$3 445.92',c:'+12.6%',up:true},{s:'TLT',n:'26 акций',p:'$2 348.84',c:'−2.1%',up:false}].map(x => <div className="asset-row" key={x.s}><span className="asset-logo">{x.s[0]}</span><span className="asset-name"><b>{x.s}</b><small>{x.n}</small></span><span className="asset-price"><b>{x.p}</b><Change tone={x.up?'positive':'negative'}>{x.c}</Change></span></div>)}</div></section><section className="panel risk-card"><div><span className="eyebrow">PORTFOLIO RISK</span><h3>Умеренный</h3><p>Технологии формируют почти половину экспозиции.</p></div><div className="risk-score">58<small>/100</small></div></section></>;
 }
@@ -349,16 +461,17 @@ function AnalyticsScreen({ sectors, loading, onSelect }: { sectors: SectorPerfor
   return <><div className="filter-row"><button className={range === "day" ? "active" : ""} onClick={() => setRange("day")}>День</button><button className={range === "week" ? "active" : ""} onClick={() => setRange("week")}>Неделя</button></div><section className="panel"><span className="eyebrow">ТЕПЛОВАЯ КАРТА СЕКТОРОВ</span>{loading ? <div className="empty-state">Загружаем отраслевые ETF…</div> : <div className="heatmap">{sectors.map(s => { const value = range === "day" ? s.change_pct : s.week_change_pct; const cls = value == null ? "mild" : value > 1 ? "hot" : value > 0 ? "up" : value < -1 ? "cold" : "down"; return <button className={`heat heat--${cls}`} key={s.symbol} onClick={() => onSelect(s.symbol)}><b>{s.name}</b><span>{fmtChange(value)}</span></button>; })}</div>}<div className="data-footnote"><Clock3 size={12}/> Цвет показывает изменение цены отраслевого ETF</div></section><div className="metric-grid">{[["Рост", values.length ? `${positive}/${values.length}` : "—"],["Среднее", values.length ? fmtChange(values.reduce((a,b)=>a+b,0)/values.length) : "—"],["Лидер", sectors[0]?.symbol ?? "—"],["Режим", values.length && positive > values.length / 2 ? "Risk-on" : values.length ? "Risk-off" : "—"]].map(([l,v])=><div className="metric" key={l}><small>{l}</small><strong>{v}</strong></div>)}</div></>;
 }
 
-function AlertsScreen({ overview, initData, preview, onAlerts }: { overview: PersonalOverview | null; initData: string; preview: boolean; onAlerts: (alerts: PersonalOverview["alerts"]) => void }) {
+function AlertsScreen({ overview, initData, preview, initialTicker, onAlerts }: { overview: PersonalOverview | null; initData: string; preview: boolean; initialTicker: string | null; onAlerts: (alerts: PersonalOverview["alerts"]) => void }) {
   const alerts = overview?.alerts ?? [];
-  const [creating, setCreating] = useState(false);
-  const [ticker, setTicker] = useState("AAPL");
+  const [creating, setCreating] = useState(Boolean(initialTicker));
+  const [ticker, setTicker] = useState(initialTicker ?? "");
   const [price, setPrice] = useState("");
   const [direction, setDirection] = useState<"above" | "below">("above");
   const [error, setError] = useState("");
-  const save = async () => { const target = Number(price); if (!ticker.trim() || !Number.isFinite(target) || target <= 0 || preview) return; setError(""); try { const result = await createAlert(initData, ticker.trim().toUpperCase(), target, direction); onAlerts(result.alerts); setCreating(false); setPrice(""); } catch { setError("Не удалось сохранить алерт."); } };
+  const [saving, setSaving] = useState(false);
+  const save = async () => { const target = Number(price.trim().replace(",", ".")); if (!ticker.trim() || !Number.isFinite(target) || target <= 0 || preview || saving) return; setSaving(true); setError(""); try { const result = await createAlert(initData, ticker.trim().toUpperCase(), target, direction); onAlerts(result.alerts); setCreating(false); setPrice(""); } catch { setError("Не удалось сохранить алерт."); } finally { setSaving(false); } };
   const remove = async (id: number) => { if (preview) return; try { const result = await deleteAlert(initData, id); onAlerts(result.alerts); } catch { setError("Не удалось удалить алерт."); } };
-  return <><button className="primary-button" onClick={() => setCreating(value => !value)}><Bell size={18}/> {creating ? "Закрыть форму" : "Создать алерт"}</button>{creating && <section className="panel research-box"><input aria-label="Тикер" value={ticker} onChange={event => setTicker(event.target.value)} placeholder="AAPL"/><input aria-label="Целевая цена" inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} placeholder="290"/><div className="filter-row"><button className={direction === "above" ? "active" : ""} onClick={() => setDirection("above")}>Выше</button><button className={direction === "below" ? "active" : ""} onClick={() => setDirection("below")}>Ниже</button></div><button onClick={save} disabled={!price || preview}>Сохранить</button></section>}{error && <div className="empty-state">{error}</div>}<div className="list-panel alerts-list">{alerts.length === 0 ? <div className="empty-state">Активных алертов нет</div> : alerts.map(a=><div className="alert-row" key={a.id}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.ticker} · {a.alert_type}</b><small>{a.target_price != null ? `${a.direction === 'above' ? 'Выше' : 'Ниже'} ${fmtPrice(a.target_price)}` : 'Smart alert'}</small></span><button className="text-action" onClick={() => remove(a.id)}>Удалить</button></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Алерты хранятся в Neon с Redis failover</b><p>Уведомление придёт в Telegram при выполнении сохранённого условия.</p></div></section></>;
+  return <><button className="primary-button" onClick={() => setCreating(value => !value)}><Bell size={18}/> {creating ? "Закрыть форму" : "Создать алерт"}</button>{creating && <section className="panel research-box"><input aria-label="Тикер" value={ticker} onChange={event => setTicker(event.target.value)} placeholder="AAPL"/><input aria-label="Целевая цена" inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} placeholder="290"/><div className="filter-row"><button className={direction === "above" ? "active" : ""} onClick={() => setDirection("above")}>Выше</button><button className={direction === "below" ? "active" : ""} onClick={() => setDirection("below")}>Ниже</button></div><button onClick={save} disabled={!price || !ticker || preview || saving}>{saving ? "Сохраняем…" : "Сохранить"}</button></section>}{error && <div className="empty-state">{error}</div>}<div className="list-panel alerts-list">{alerts.length === 0 ? <div className="empty-state">Активных алертов нет</div> : alerts.map(a=><div className="alert-row" key={a.id}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.ticker} · {a.alert_type}</b><small>{a.target_price != null ? `${a.direction === 'above' ? 'Выше' : 'Ниже'} ${fmtPrice(a.target_price)}` : 'Smart alert'}</small></span><button className="text-action" onClick={() => remove(a.id)}>Удалить</button></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Алерты хранятся в Neon с Redis failover</b><p>Уведомление придёт в Telegram при выполнении сохранённого условия.</p></div></section></>;
 }
 
 function HistoryScreen({ data }: { data: TrackRecordData | null }) {
@@ -381,20 +494,22 @@ function App() {
   const preview = import.meta.env.DEV || new URLSearchParams(window.location.search).get("preview") === "1";
   const demoData = preview;
   const initData = webApp?.initData ?? "";
-  const [screen, setScreen] = useState<Screen>(() => parseLaunchTarget(readLaunchTarget(webApp)));
+  const [target] = useState(() => readLaunchTarget(webApp));
+  const [screen, setScreen] = useState<Screen>(() => parseLaunchTarget(target));
+  const [alertTicker, setAlertTicker] = useState(() => target?.startsWith("alert_") ? launchAsset(target) : null);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [overview, setOverview] = useState<PersonalOverview | null>(null);
   const [liveQuotes, setLiveQuotes] = useState<LiveQuote[]>([]);
   const [benchmark, setBenchmark] = useState<AssetDetail | null>(null);
   const [chartLoading, setChartLoading] = useState(!preview);
-  const [stories, setStories] = useState<NewsStory[]>([]);
+  const [stories, setStories] = useState<NewsStory[]>(() => preview ? previewStories : []);
   const [trackRecord, setTrackRecord] = useState<TrackRecordData | null>(null);
   const [newsStatus, setNewsStatus] = useState<"loading" | "ready" | "error">("loading");
   const [newsRevision, setNewsRevision] = useState(0);
   const [sectors, setSectors] = useState<SectorPerformance[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
-  const [selectedTicker, setSelectedTicker] = useState("AAPL");
-  const [marketDetail, setMarketDetail] = useState(false);
+  const [selectedTicker, setSelectedTicker] = useState(() => launchAsset(target) ?? "AAPL");
+  const [marketDetail, setMarketDetail] = useState(() => parseLaunchTarget(target) === "markets");
   const [previewFavorites, setPreviewFavorites] = useState<string[]>([]);
   const [assetPeriod, setAssetPeriod] = useState("1d");
   const [asset, setAsset] = useState<AssetDetail | null>(null);
@@ -487,6 +602,7 @@ function App() {
 
   const open = (next: Screen) => {
     if (next === "markets") setMarketDetail(false);
+    if (next === "alerts") setAlertTicker(null);
     setScreen(next);
   };
   const selectAsset = (ticker: string) => {
@@ -521,6 +637,10 @@ function App() {
       open: 278, high: 284.71, low: 277.4, volume: 15_400_000 };
     previewAsset.day_change_pct = (284.31 / 281 - 1) * 100;
   }
+  const newsOverview: PersonalOverview | null = preview ? {
+    as_of: "", watchlist: previewFavorites, portfolio: [{ ticker: "NVDA", quantity: 18, avg_price: 172 }],
+    alerts: [], truncated: { watchlist: false, portfolio: false, alerts: false },
+  } : overview;
   const updateAlerts = (alerts: PersonalOverview["alerts"]) => setOverview(current => current ? { ...current, alerts } : current);
 
   return (
@@ -534,7 +654,7 @@ function App() {
       <main className="content screen-enter" key={screen}>
         {screen === "home" && <HomeScreen open={open} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
           ? { ...previewAsset, symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717.2, 720, 719.5, 720.7, 722.1, 721.4, 724.36], interval: "5m" }
-          : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} selectAsset={selectAsset}/>}
+          : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} initData={initData} selectAsset={selectAsset}/>}
         {screen === "markets" && <>
           <div hidden={marketDetail}>
             <MarketDirectory initData={initData} preview={preview} active={!marketDetail}
@@ -544,17 +664,17 @@ function App() {
           {marketDetail && <MarketsScreen key={selectedTicker}
             asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : null)} ticker={selectedTicker}
             period={assetPeriod} loading={assetLoading} onBack={() => setMarketDetail(false)}
-            onPeriod={setAssetPeriod} openAlerts={() => open("alerts")}
+            onPeriod={setAssetPeriod} openAlerts={() => { setAlertTicker(selectedTicker); setScreen("alerts"); }}
             initData={initData} preview={preview} onSelect={selectAsset} stories={stories}/>}
         </>}
-        {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={overview}/> :
+        {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} onSelect={selectAsset}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => setNewsRevision(value => value + 1)}>Повторить</button>
           </>}</div>)}
-        {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} liveQuotes={liveQuotes}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
+        {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} initData={initData} onSelect={selectAsset}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
         {screen === "analytics" && <AnalyticsScreen sectors={sectors} loading={analyticsLoading} onSelect={selectAsset}/>}
-        {screen === "alerts" && <AlertsScreen overview={overview} initData={initData} preview={preview} onAlerts={updateAlerts}/>}
+        {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={trackRecord}/>}
       </main>
       <nav className="bottom-nav" aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary===id?'active':''} onClick={()=>open(id)} key={id}><Icon size={20}/><span>{label}</span></button>)}</nav>
