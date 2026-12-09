@@ -238,8 +238,8 @@ async def market_mood():
         groups = await sectors()
         day = benchmark["date"] if benchmark else (volatility or {}).get("date")
         comparable = [item for item in groups if day and _fresh_market_date(item.get("observed_at")) == day]
-        rising = sum(item["change_pct"] > 0 for item in comparable)
-        falling = sum(item["change_pct"] < 0 for item in comparable)
+        rising = sum(1 for item in comparable if item["change_pct"] > 0)
+        falling = sum(1 for item in comparable if item["change_pct"] < 0)
         signals = []
         if benchmark:
             change = benchmark["change_pct"]

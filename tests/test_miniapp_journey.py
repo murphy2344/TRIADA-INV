@@ -36,6 +36,18 @@ class MiniAppJourneyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["average"], .5)
         self.assertEqual(row["fx"], {"rate": 1.25, "date": today})
 
+    async def test_mood_counts_only_matching_session(self):
+        today = datetime.now(timezone.utc).date().isoformat()
+        moves = [{"date": today, "change_pct": -.5}, {"date": today, "change_pct": 1.2}]
+        sectors = [{"observed_at": today, "change_pct": -.2}] * 6
+        sectors.append({"observed_at": "2020-01-01", "change_pct": 1})
+        with patch.object(miniapp_market, "_daily_move", side_effect=moves), \
+                patch.object(miniapp_market, "sectors", new_callable=AsyncMock, return_value=sectors), \
+                patch.object(miniapp_market, "_cached", side_effect=lambda key, ttl, loader: loader()):
+            mood = await miniapp_market.market_mood()
+        self.assertEqual(mood["sectors"], {"rising": 0, "falling": 6, "total": 6})
+        self.assertEqual(mood["label"], "Осторожность")
+
     async def test_alert_failure_keeps_rule_active(self):
         bot = AsyncMock()
         bot.send_message.side_effect = TimeoutError
