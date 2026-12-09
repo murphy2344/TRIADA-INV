@@ -396,3 +396,5 @@ h1,h2,h3,p { margin-top: 0; }
 .session-row--open .session-dot { background: var(--green); }
 .session-row--break .session-dot { background: #c1a982; }
 .news-pagination { text-align: center; padding: 14px; }
+
+.edition-summary { white-space: pre-line; }

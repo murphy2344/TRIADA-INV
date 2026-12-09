@@ -124,6 +124,7 @@ export interface TrackRecordItem {
   source: string;
   horizon_hours?: number | null;
   posted_at: string;
+  evaluated_at?: string | null;
   category: string;
 }
 
@@ -201,6 +202,8 @@ export type Statement = Filing & {
   currency: string;
   revenue: number | null;
   net_income: number | null;
+  gross_profit?: number | null;
+  operating_income?: number | null;
   eps: number | null;
 };
 export interface TerminalData {
@@ -259,8 +262,8 @@ export async function getTrackRecord(initData: string, signal?: AbortSignal) {
   return apiRequest<{ ok: true; as_of: string } & TrackRecordData>("/api/miniapp/track-record", initData, { signal });
 }
 
-export async function runResearch(initData: string, query: string, signal?: AbortSignal) {
-  return apiRequest<{ ok: true; as_of: string; query: string; ideas?: Array<Record<string, unknown>>; analyzed?: number; error?: string }>("/api/miniapp/research", initData, { method: "POST", body: JSON.stringify({ query }), signal });
+export async function runResearch(initData: string, signal?: AbortSignal) {
+  return apiRequest<{ ok: true; as_of: string; query: string; ideas?: Array<Record<string, unknown>>; analyzed?: number; error?: string }>("/api/miniapp/research", initData, { method: "POST", body: "{}", signal });
 }
 
 export async function createAlert(initData: string, ticker: string, targetPrice: number, direction: "above" | "below") {
