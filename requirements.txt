@@ -19,3 +19,6 @@ telethon>=1.36
 playwright>=1.40.0
 finnhub-python>=2.4.0
 psycopg[binary]>=3.2.0
+
+# Regular exchange sessions (holidays, early closes, and local market time).
+exchange-calendars==4.13.4
