@@ -215,8 +215,9 @@ h1,h2,h3,p { margin-top: 0; }
 }
 .session-splash-stage {
   width: min(320px, 88vw, 85vh);
+  opacity: 1;
   transition-property: opacity;
-  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-timing-function: ease-in-out;
 }
 .session-splash-stage.is-leaving { opacity: 0; }
 .session-splash-mark { position: relative; }
@@ -230,44 +231,14 @@ h1,h2,h3,p { margin-top: 0; }
   height: auto;
   filter: contrast(1.08);
 }
-.session-splash-mark.is-visible .session-splash-symbol {
-  animation: splash-fallback-reveal 2.2s cubic-bezier(0.33, 0, 0.25, 1) both;
-}
+.session-splash-mark.is-visible .session-splash-symbol,
 .session-splash-mark.is-visible .session-splash-name {
-  animation: splash-name-reveal 1.35s 2.35s ease-in-out both;
+  animation: splash-fade-in 1.35s ease-in-out both;
 }
-.session-splash-mark.is-visible {
-  animation: splash-breathe 3s 3.9s ease-in-out infinite;
-}
-@supports ((mask-image: linear-gradient(black, transparent)) or (-webkit-mask-image: linear-gradient(black, transparent))) {
-  .session-splash-mark.is-visible .session-splash-symbol {
-    opacity: 1;
-    -webkit-mask-image: linear-gradient(45deg, black 42%, transparent 58%);
-    mask-image: linear-gradient(45deg, black 42%, transparent 58%);
-    -webkit-mask-size: 260% 260%;
-    mask-size: 260% 260%;
-    -webkit-mask-repeat: no-repeat;
-    mask-repeat: no-repeat;
-    animation-name: splash-light-reveal;
-  }
-}
-@keyframes splash-light-reveal {
-  from {
-    -webkit-mask-position: 100% 0%;
-    mask-position: 100% 0%;
-    transform: scale(.96);
-  }
-  to {
-    -webkit-mask-position: 0% 100%;
-    mask-position: 0% 100%;
-    transform: scale(1);
-  }
-}
-@keyframes splash-fallback-reveal {
-  from { opacity: 0; transform: scale(.96); }
-  to { opacity: 1; transform: scale(1); }
-}
-@keyframes splash-name-reveal {
+.session-splash-mark.is-visible .session-splash-name { animation-delay: .3s; }
+.session-splash-mark.is-visible { animation: splash-breathe 3s 1.9s ease-in-out infinite; }
+.session-splash-stage.is-leaving .session-splash-mark { animation-play-state: paused; }
+@keyframes splash-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
@@ -280,10 +251,6 @@ h1,h2,h3,p { margin-top: 0; }
   .session-splash-mark.is-visible,
   .session-splash-mark.is-visible .session-splash-symbol,
   .session-splash-mark.is-visible .session-splash-name { animation: none; opacity: 1; }
-  .session-splash-mark.is-visible .session-splash-symbol {
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
 }
 
 @media (min-width: 760px) {
