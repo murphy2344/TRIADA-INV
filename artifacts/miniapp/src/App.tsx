@@ -248,6 +248,10 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const displayPrice = isIndex && asset?.price != null
     ? `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(asset.price)} ${ticker === "^TNX" ? "%" : "п."}`
     : fmtPrice(asset?.price, asset?.currency ?? "");
+  const lastBar = asset?.observed_at;
+  const chartDate = lastBar && (lastBar.length === 10
+    ? new Date(lastBar).toLocaleDateString("ru-RU", { timeZone: "UTC" })
+    : `${new Date(lastBar).toLocaleString("ru-RU", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })} UTC`);
   const periods = [["1Д", "1d"], ["1Н", "5d"], ["1М", "1mo"], ["3М", "3mo"], ["1Г", "1y"], ["5Л", "5y"]];
   return (
     <>
@@ -257,7 +261,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
         <div className="asset-quote"><strong>{loading ? "…" : displayPrice}</strong><Change tone={toneFor(asset?.change_pct)}><TrendingUp size={15} /> {fmtChange(asset?.change_pct)}</Change></div>
         <p className="freshness"><Clock3 size={13} /> {asset ? (asset.history.length ? "Yahoo Finance" : "Резервная котировка Finnhub / Twelve Data") : loading ? "Загружаем котировку…" : "Котировка временно недоступна"}
-          {asset?.observed_at ? ` · ${new Date(asset.observed_at).toLocaleString("ru-RU", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })} UTC` : asset && " · время котировки неизвестно"}
+          {chartDate ? ` · последний бар: ${chartDate}` : asset && " · время котировки неизвестно"}
         </p>
       </section>
       <section className="panel chart-panel asset-chart"><MarketChart values={asset?.history}/><div className="periods">{periods.map(([label, value]) => <button className={period === value ? "active" : ""} onClick={() => onPeriod(value)} key={value}>{label}</button>)}</div></section>
