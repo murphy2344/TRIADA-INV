@@ -80,6 +80,7 @@ def quote(ticker_raw: str, period: str = "5d") -> dict[str, Any] | None:
             "price": values[-1],
             "change_pct": _finite(data.get("change_pct")),
             "history": values,
+            "observed_at": data.get("observed_at"),
         }
 
     return _cached(f"quote:{ticker}:{period}", 180, load)
@@ -126,7 +127,8 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             **current,
             "name": str(info.get("longName") or info.get("shortName") or ticker)[:120],
             "exchange": str(info.get("exchange") or info.get("fullExchangeName") or "")[:60],
-            "currency": str(info.get("currency") or "USD")[:10],
+            "currency": str(info.get("currency") or "")[:10],
+            "instrument_type": str(info.get("quoteType") or "")[:25],
             "market_cap": _finite(info.get("marketCap")),
             "trailing_pe": _finite(info.get("trailingPE")),
             "forward_pe": _finite(info.get("forwardPE")),

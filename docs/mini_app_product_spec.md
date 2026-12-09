@@ -16,6 +16,23 @@ Status: foundation specification. This document consolidates the product decisio
 All personalized routes derive the user ID exclusively from verified Telegram `initData`.
 The production interface does not display demo figures; `?preview=1` remains a deliberate UI-only preview.
 
+### Terminal gap review
+
+The previous Markets screen offered a small fixed catalogue, a price line without an
+observation time, and an empty peer tab. An investor needs the instrument's identity
+and data provenance first, then the research relevant to its asset class.
+
+| Workflow | Mini App implementation | Remaining gap |
+|---|---|---|
+| Locate an instrument | Local catalogue plus bounded Yahoo symbol search with venue and type where supplied | Provider coverage varies by market; no exhaustive exchange listing |
+| Review S&P 500 | Separate index card, levels in points, related funds, VIX, US 10Y, macro calendar and tagged TRIADA news | Intraday index history and constituent breadth depend on provider coverage and separate datasets |
+| Research a company | Bot fundamentals, EPS actual vs consensus, analyst target range, sector comparisons and SEC 10-K/10-Q links | Full statement time series and fiscal-period comparisons |
+| Evaluate a trading setup | Existing bot RSI, SMA 20/50/200 and relative volume on daily history | OHLC interaction, overlays, side-by-side comparison and backtesting |
+| Review positioning and events | FRED calendar and translated news already published by the bot | Dedicated COT and 13F screens, and the remaining bot report and portfolio workflows |
+
+The quote timestamp is the observation timestamp when the chart source provides it.
+Fallback quotes with an unknown observation time are labelled accordingly.
+
 ## Product role
 
 TRIADA-INV is a financial-intelligence terminal opened inside Telegram. The bot remains the command, notification and quick-answer surface. The Mini App is the visual workspace for charts, research, comparisons, portfolios and history. It is not a separate consumer website or downloadable application.
