@@ -1,6 +1,8 @@
 """Background alert checker - runs every 5 minutes to check price alerts."""
 import asyncio
 import logging
+from datetime import datetime, timezone
+from html import escape
 from modules import storage, smart_alerts, charting
 
 logger = logging.getLogger(__name__)
@@ -76,25 +78,23 @@ async def _check_price_alerts(bot, alerts: list) -> int:
                 text = f"пробила уровень вниз"
 
             if triggered:
-                await storage.mark_alert_triggered(alert['id'])
-                triggered_count += 1
-
-                # Send notification to user
                 try:
                     message = (
                         f"🔔 <b>Алерт сработал!</b>\n\n"
-                        f"{emoji} <b>{ticker}</b> {text}\n"
-                        f"Целевая цена: <code>${target:.2f}</code>\n"
-                        f"Текущая цена: <code>${ticker_price:.2f}</code>"
+                        f"{emoji} <b>{escape(ticker)}</b> {text}\n"
+                        f"Целевая цена: <code>{target:.4f}</code>\n"
+                        f"Текущая цена: <code>{ticker_price:.4f}</code>"
                     )
                     await bot.send_message(
                         chat_id=alert['user_id'],
                         text=message,
                         parse_mode="HTML"
                     )
-                    logger.info(f"Price alert triggered: {ticker} for user {alert['user_id']}")
+                    await storage.mark_alert_triggered(alert["id"])
+                    triggered_count += 1
+                    _log_alert_delivery("price", ticker)
                 except Exception as e:
-                    logger.error(f"Failed to send alert to user {alert['user_id']}: {e}")
+                    logger.error("ALERT_DELIVERY_FAILED type=price symbol=%s error=%s", ticker, type(e).__name__)
 
     return triggered_count
 
@@ -115,10 +115,6 @@ async def _check_smart_alerts(bot, alerts: list) -> int:
             result = await smart_alerts.check_smart_alert(alert_type, ticker, params)
 
             if result and result.get('triggered'):
-                await storage.mark_alert_triggered(alert['id'])
-                triggered_count += 1
-
-                # Send notification to user
                 try:
                     message = f"🔔 <b>Умный алерт сработал!</b>\n\n{result['message']}"
                     await bot.send_message(
@@ -126,15 +122,22 @@ async def _check_smart_alerts(bot, alerts: list) -> int:
                         text=message,
                         parse_mode="HTML"
                     )
-                    logger.info(f"Smart alert triggered: {alert_type} {ticker} for user {alert['user_id']}")
+                    await storage.mark_alert_triggered(alert["id"])
+                    triggered_count += 1
+                    _log_alert_delivery(alert_type, ticker)
                 except Exception as e:
-                    logger.error(f"Failed to send smart alert to user {alert['user_id']}: {e}")
+                    logger.error("ALERT_DELIVERY_FAILED type=%s symbol=%s error=%s", alert_type, ticker, type(e).__name__)
 
         except Exception as e:
             logger.error(f"Error checking smart alert {alert.get('id')}: {e}")
             continue
 
     return triggered_count
+
+
+def _log_alert_delivery(alert_type, ticker):
+    logger.info("ALERT_DELIVERED type=%s symbol=%s at=%s",
+                alert_type, ticker, datetime.now(timezone.utc).isoformat())
 
 
 def _fetch_prices(tickers: list) -> dict:

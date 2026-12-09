@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 MSK = pytz.timezone("Europe/Moscow")
 
 BOT_START_TIME = datetime.now()
+STORAGE_READY = threading.Event()
 application = None
 scheduler = None
 
@@ -92,6 +93,12 @@ def dashboard():
 def health():
   return {"status": "ok", "uptime": str(datetime.now() - BOT_START_TIME).split(".")[0]}, 200
 
+@flask_app.route("/health/ready")
+def readiness():
+  ready = STORAGE_READY.is_set()
+  return {"status": "ready" if ready else "starting"}, 200 if ready else 503
+
+
 def run_flask():
   port = int(os.environ.get("PORT", 5000))
   flask_app.run(host="0.0.0.0", port=port, use_reloader=False)
@@ -122,7 +129,50 @@ def admin_only(func):
 
 
 # ─── Commands ─────────────────────────────────────────────────────────────────
+async def show_asset_summary(update: Update, ticker: str):
+  from modules import miniapp_market, miniapp_terminal
+
+  try:
+      asset = await asyncio.to_thread(miniapp_market.asset, ticker, "1d")
+  except Exception as exc:
+      logger.warning("Bot asset preview unavailable for %s: %s", ticker, type(exc).__name__)
+      asset = None
+  text = f"<b>{html.escape(ticker)}</b>"
+  if asset:
+      price = f'{asset["price"]:,.4f}'.rstrip("0").rstrip(".")
+      unit = asset.get("currency") or ("п." if ticker.startswith("^") else "")
+      day_change = asset.get("day_change_pct")
+      if day_change is not None:
+          price += f" {unit} · {day_change:+.2f}% за сессию"
+      else:
+          price += f" {unit}"
+      text += f"\n{html.escape(price.strip())}"
+      source = " · ".join(filter(None, (asset.get("source"), asset.get("observed_at"))))
+      if source:
+          text += f"\n{html.escape(source)}"
+  else:
+      text += "\nКотировка временно недоступна."
+  if asset and asset.get("instrument_type") == "EQUITY":
+      upcoming = await asyncio.to_thread(miniapp_terminal.upcoming_earnings, ticker)
+      if upcoming:
+          text += f"\nОжидаемый отчёт: {upcoming:%d.%m.%Y}"
+  buttons = [
+      miniapp_menu.launch_button(f"Открыть {ticker}", f"asset_{ticker}"),
+      miniapp_menu.launch_button("Поставить алерт", f"alert_{ticker}"),
+  ]
+  rows = [[button] for button in buttons if button]
+  from telegram import InlineKeyboardMarkup
+
+  markup = InlineKeyboardMarkup(rows) if rows else None
+  await update.effective_message.reply_text(text, parse_mode="HTML", reply_markup=markup)
+
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+  if update.effective_chat.type == "private" and context.args:
+      ticker = miniapp_menu.start_asset(context.args[0])
+      if ticker:
+          await show_asset_summary(update, ticker)
+          return
   user = update.effective_user
   is_admin = (user.username == ADMIN_USERNAME) or (str(user.id) == str(ADMIN_ID))
 
@@ -201,16 +251,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
       # User interactive buttons
       from telegram import InlineKeyboardButton, InlineKeyboardMarkup
       keyboard = [
-          [InlineKeyboardButton("📊 Мой портфель", callback_data="user_portfolio"),
-           InlineKeyboardButton("💡 AI Идеи", callback_data="user_ideas")],
-          [InlineKeyboardButton("🔍 Анализ компании", callback_data="user_fundamentals"),
-           InlineKeyboardButton("📈 Графики", callback_data="user_charts")],
-          [InlineKeyboardButton("🔔 Алерты", callback_data="user_alerts"),
-           InlineKeyboardButton("👁 Watchlist", callback_data="user_watchlist")],
-          [InlineKeyboardButton("📰 Новости", callback_data="user_news"),
-           InlineKeyboardButton("🎯 Сравнить акции", callback_data="user_compare")],
-          [InlineKeyboardButton("📚 Инструкция", callback_data="user_help"),
-           InlineKeyboardButton("💬 Обратная связь", callback_data="user_feedback")],
+          [InlineKeyboardButton("Найти актив", callback_data="user_find"),
+           InlineKeyboardButton("Алерты", callback_data="user_alerts")],
+          [InlineKeyboardButton("Новости", callback_data="user_news"),
+           InlineKeyboardButton("Все команды", callback_data="user_help")],
       ]
 
       miniapp_button = miniapp_menu.launch_button()
@@ -619,6 +663,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if data.startswith("user_"):
       await query.answer()
 
+      if data == "user_find":
+          await query.message.reply_text("Отправьте тикер, например NVDA или BTC-USD.")
+          return
+
       if data == "user_portfolio":
           await query.message.reply_text(
               "📊 <b>Управление портфелем</b>\n\n"
@@ -927,6 +975,12 @@ async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE):
               parse_mode="HTML"
           )
           logger.info(f"Feedback from user {user.id}: {text[:50]}...")
+      return
+
+  if update.effective_chat.type == "private" and text == text.upper():
+      ticker = miniapp_menu.valid_symbol(text)
+      if ticker:
+          await show_asset_summary(update, ticker)
 
 
 # ─── Main ─────────────────────────────────────────────────────────────────────
@@ -936,6 +990,7 @@ async def main():
   threading.Thread(target=run_flask, daemon=True).start()
   logger.info("Flask dashboard started on :5000")
   await storage.init_db()
+  STORAGE_READY.set()
 
   is_render = bool(os.environ.get("RENDER"))
   if not is_render:

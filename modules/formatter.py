@@ -89,12 +89,12 @@ def fmt_breaking(analysis: dict, source: str | None, url: str | None, chip_data:
     )
     return (
         f"{_chip_line(chip_data)}"
-        f"<b>{impact_level} {impact_text}</b> | {tags}\n\n"
+        f"<b>{impact_text}</b>{f' · {tags}' if tags else ''}\n\n"
+        f"<b>{_e(analysis.get('headline_ru') or analysis.get('subject') or analysis.get('title', ''))}</b>\n\n"
+        f"<b>Факт:</b> {_e(analysis.get('summary_ru') or analysis.get('summary', ''))}\n\n"
+        f"<b>Активы:</b>\n{asset_lines}\n\n"
+        f"<b>Почему важно:</b> {_e(analysis.get('impact_text', ''))}\n\n"
         f"<blockquote expandable>"
-        f"<b>📰 {_e(analysis.get('title', ''))}</b>\n\n"
-        f"<b>📝 Суть:</b>\n{_e(analysis.get('summary', ''))}\n\n"
-        f"<b>📊 Влияние:</b>\n{_e(analysis.get('impact_text', ''))}\n\n"
-        f"<b>🎯 Активы:</b>\n{asset_lines}\n\n"
         f"<b>🔮 Сценарий:</b>\n{_e(analysis.get('scenario', ''))}\n\n"
         f"<b>💡 Рекомендация:</b>\n<code>{_e(REC_MAP.get(analysis.get('recommendation'), 'Нейтрально'))}</code>"
         f" | Горизонт: {_e(analysis.get('timeframe', 'н/д'))} | Уверенность: {confidence_text}\n\n"
@@ -107,13 +107,15 @@ def fmt_breaking(analysis: dict, source: str | None, url: str | None, chip_data:
     )
 
 
-def breaking_keyboard(analysis: dict, source_url: str | None) -> InlineKeyboardMarkup | None:
+def breaking_keyboard(analysis: dict, source_url: str | None, asset_url: str = "") -> InlineKeyboardMarkup | None:
     ticker = analysis.get("ticker")
     rows = []
-    if ticker:
+    if asset_url:
+        rows.append([InlineKeyboardButton(f"Открыть {ticker}", url=asset_url)])
+    elif ticker:
         rows.append([InlineKeyboardButton("📈 График", callback_data=f"chart_{ticker}")])
     if source_url:
-        rows[0:0] = [[InlineKeyboardButton("📰 Источник", url=source_url)]]
+        rows.append([InlineKeyboardButton("📰 Источник", url=source_url)])
     rows.append([InlineKeyboardButton("📊 Трек-рекорд", callback_data="status")])
     return InlineKeyboardMarkup(rows) if rows else None
 

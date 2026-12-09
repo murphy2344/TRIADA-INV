@@ -201,6 +201,36 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         logger.info("Mini App news response stories=%d", len(stories))
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories}), 200
 
+    @app.get("/api/miniapp/market-mood")
+    def miniapp_market_mood():
+        try:
+            _verified_user(bot_token)
+            mood = asyncio.run(miniapp_market.market_mood())
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception:
+            logger.exception("Mini App market mood fetch failed")
+            return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, **mood})
+
+    @app.get("/api/miniapp/portfolio-valuation")
+    def miniapp_portfolio_valuation():
+        try:
+            user = _verified_user(bot_token)
+
+            async def collect():
+                positions = sorted(await storage.get_portfolio(user["id"]), key=lambda item: item["ticker"])
+                offset = max(0, request.args.get("offset", default=0, type=int))
+                return await miniapp_market.portfolio_valuation(positions, offset)
+
+            result = asyncio.run(collect())
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception:
+            logger.exception("Mini App portfolio valuation failed")
+            return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, **result})
+
     @app.get("/api/miniapp/analytics")
     def miniapp_analytics():
         try:

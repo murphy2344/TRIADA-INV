@@ -60,6 +60,7 @@ async def _fetch_sector_performance(symbol: str) -> dict[str, Any] | None:
             "name": SECTOR_ETFS.get(symbol, symbol),
             "price": current_price,
             "change_pct": change_pct,
+            "observed_at": hist.index[-1].date().isoformat(),
             "week_change_pct": week_change_pct,
         }
     except Exception as e:

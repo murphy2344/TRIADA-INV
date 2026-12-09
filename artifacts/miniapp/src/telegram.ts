@@ -27,5 +27,5 @@ export function initialiseTelegram(): TelegramWebApp | undefined {
 
 export function readLaunchTarget(webApp?: TelegramWebApp): string | null {
   const query = new URLSearchParams(window.location.search);
-  return webApp?.initDataUnsafe?.start_param ?? query.get("tgWebAppStartParam");
+  return webApp?.initDataUnsafe?.start_param ?? query.get("target") ?? query.get("tgWebAppStartParam");
 }

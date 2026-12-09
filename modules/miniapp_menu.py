@@ -1,5 +1,7 @@
+import base64
 import os
-from urllib.parse import urlsplit
+import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from telegram import InlineKeyboardButton, MenuButtonWebApp, WebAppInfo
 
@@ -21,10 +23,38 @@ def miniapp_url() -> str:
     return value
 
 
-def launch_button(text: str = "Открыть TRIADA") -> InlineKeyboardButton | None:
+def valid_symbol(value: str) -> str:
+    ticker = str(value or "").strip().upper()
+    return ticker if re.fullmatch(r"(?=.*[A-Z0-9])[A-Z0-9.^=-]{1,15}", ticker) else ""
+
+
+def asset_link(bot_username: str, ticker: str) -> str:
+    ticker = valid_symbol(ticker)
+    if not ticker or not miniapp_url() or not isinstance(bot_username, str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}", bot_username):
+        return ""
+    encoded = base64.urlsafe_b64encode(ticker.encode("ascii")).decode("ascii").rstrip("=")
+    return f"https://t.me/{bot_username}?start=asset-{encoded}"
+
+
+def start_asset(parameter: str) -> str:
+    if not re.fullmatch(r"asset-[A-Za-z0-9_-]{1,20}", parameter or ""):
+        return ""
+    encoded = parameter[6:]
+    try:
+        return valid_symbol(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("ascii"))
+    except (ValueError, UnicodeError):
+        return ""
+
+
+def launch_button(text: str = "Открыть TRIADA", target: str = "") -> InlineKeyboardButton | None:
     url = miniapp_url()
     if not url:
         return None
+    if target:
+        parts = urlsplit(url)
+        query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "target"]
+        query.append(("target", target))
+        url = urlunsplit(parts._replace(query=urlencode(query)))
     return InlineKeyboardButton(text, web_app=WebAppInfo(url=url))
 
 
