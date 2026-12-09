@@ -360,6 +360,21 @@ const previewStories: NewsStory[] = [{
   analysis: { ticker: "SPY", impact_level: "medium" },
 }];
 
+function cleanEditionSummary(summary: string) {
+  return summary.split(/\r?\n/).flatMap(line => {
+    if (/^\s*Источники\s*:/iu.test(line)) return [];
+    return [line.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").trim()];
+  }).filter(line => line && !/^\s*[•·]\s*/u.test(line)).join("\n");
+}
+
+function editionSourceLabel(link: string) {
+  try {
+    const host = new URL(link).hostname.replace(/^www\./i, "");
+    const names: Record<string, string> = { "marketwatch.com": "MarketWatch", "reuters.com": "Reuters", "bloomberg.com": "Bloomberg", "cnbc.com": "CNBC", "finance.yahoo.com": "Yahoo Finance", "ft.com": "Financial Times", "wsj.com": "The Wall Street Journal" };
+    return names[host] ?? host;
+  } catch { return "Источник"; }
+}
+
 function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, loadOlder }: {
   stories: NewsStory[]; overview: PersonalOverview | null; exchanges: ExchangeWindows[]; onSelect: (ticker: string) => void;
   cursor: string | null; paging: "idle" | "loading" | "error"; loadOlder: (older?: boolean) => Promise<void>;
@@ -401,18 +416,15 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
           </span>
           <time dateTime={story.published_at ?? undefined}>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "Время неизвестно"}</time>
         </div>
-        <h2>{story.title}</h2><p className={edition ? "edition-summary" : undefined}>{story.summary}</p>
+        <h2>{story.title}</h2><p className={edition ? "edition-summary" : undefined}>{edition ? cleanEditionSummary(story.summary) : story.summary}</p>
         <div className="ticker-row">{related.slice(0, 5).map(symbol =>
           <button type="button" className="ticker-link" key={symbol} onClick={() => onSelect(symbol)}>{symbol} <ChevronRight size={12}/></button>)}</div>
         {(held.length > 0 || watched.length > 0) && <p className="news-impact">
           {[held.length ? `В портфеле: ${held.join(", ")}` : "", watched.length ? `В избранном: ${watched.join(", ")}` : ""].filter(Boolean).join(" · ")}
         </p>}
         {explanation && <p className="news-impact"><b>Почему важно</b> {explanation}</p>}
-        {links.length > 0 && <details className="edition-sources"><summary>Источники · {links.length}</summary>
-          {links.map(link => <a key={link} className="event-more" href={link} target="_blank" rel="noopener noreferrer">
-            {link.replace(/^https?:\/\//i, "").split("/")[0]}<ChevronRight size={16} /></a>)}
-        </details>}
-        {sourceUrl ? <a className="event-more" href={sourceUrl} target="_blank" rel="noopener noreferrer">
+        {edition ? links.map(link => <a key={link} className="event-more" href={link} target="_blank" rel="noopener noreferrer">
+          {editionSourceLabel(link)} <ChevronRight size={16} /></a>) : sourceUrl ? <a className="event-more" href={sourceUrl} target="_blank" rel="noopener noreferrer">
           {story.source || "Источник"} <ChevronRight size={16} /></a> : <span className="source">{story.source}</span>}
       </article>;
     }) : <div className="empty-state">{filter !== "all" && !overview ? "Загружаем ваш список активов…" : cursor ? "В загруженных материалах пока нет подходящих новостей." : "В этой категории нет новостей."}</div>}</div>
