@@ -1,12 +1,16 @@
 """Asset discovery and read-only research using the bot's market adapters."""
 
 import asyncio
+import logging
 import re
 import threading
+from datetime import date
 
 import requests
 
 from modules import miniapp_market
+
+logger = logging.getLogger(__name__)
 
 _SEARCH_LOCK = threading.Lock()
 _SEC_LOCK = threading.Lock()
@@ -72,7 +76,46 @@ def _earnings(ticker):
     } for date, row in frame.iterrows()][:8]
 
 
-def _sec_filings(ticker):
+_REPORT_TAGS = {
+    "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "Revenue"),
+    "net_income": ("NetIncomeLoss", "ProfitLoss"),
+    "eps": ("EarningsPerShareDiluted", "DilutedEarningsLossPerShare"),
+}
+
+
+def _statement_values(facts, accession, period, annual=False):
+    """Select entity-wide facts filed for this exact period and accession."""
+    end = date.fromisoformat(period)
+    values = {}
+    currency = None
+    for metric, tags in _REPORT_TAGS.items():
+        candidates = []
+        for taxonomy in ("us-gaap", "ifrs-full"):
+            for tag in tags:
+                units = facts.get(taxonomy, {}).get(tag, {}).get("units", {})
+                for unit, entries in units.items():
+                    code, sep, denominator = unit.replace("-per-", "/").partition("/")
+                    if not re.fullmatch(r"[A-Z]{3}", code):
+                        continue
+                    if (metric == "eps" and denominator != "shares") or (metric != "eps" and sep):
+                        continue
+                    for entry in entries:
+                        if entry.get("accn") != accession or entry.get("end") != period or not entry.get("start"):
+                            continue
+                        value = miniapp_market._finite(entry.get("val"))
+                        duration = (end - date.fromisoformat(entry["start"])).days
+                        if value is not None and (330 <= duration <= 400 if annual else 70 <= duration <= 110):
+                            candidates.append((code, value))
+        codes = {code for code, _ in candidates}
+        if currency is None and len(codes) == 1:
+            currency = codes.pop()
+        values[metric] = next((value for code, value in candidates if code == currency), None)
+    if currency is None:
+        return None
+    return {"currency": currency, **values}
+
+
+def _sec_reports(ticker):
     from modules.filings_13f import SEC_HEADERS
 
     def fetch_tickers():
@@ -81,16 +124,27 @@ def _sec_filings(ticker):
         return {value["ticker"]: int(value["cik_str"]) for value in response.json().values()}
 
     if not _SEC_LOCK.acquire(blocking=False):
-        return []
+        raise RuntimeError("sec_reports_busy")
     try:
         tickers = miniapp_market._cached("sec:company-tickers", 86400, fetch_tickers)
         cik = tickers.get(ticker.replace(".", "-"))
         if not cik:
-            return []
+            return {"filings": [], "statements": []}
         response = requests.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", headers=SEC_HEADERS, timeout=5)
         response.raise_for_status()
         recent = response.json().get("filings", {}).get("recent", {})
         filings = []
+        statements = []
+        facts = {}
+        try:
+            response = requests.get(
+                f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
+                headers=SEC_HEADERS, timeout=5,
+            )
+            response.raise_for_status()
+            facts = response.json().get("facts", {})
+        except (requests.RequestException, ValueError):
+            logger.warning("Mini App SEC statements unavailable for %s", ticker)
         for form, filed, period, accession in zip(
             recent.get("form", []), recent.get("filingDate", []),
             recent.get("reportDate", []), recent.get("accessionNumber", []),
@@ -104,11 +158,24 @@ def _sec_filings(ticker):
                 "form": form, "filed": filed, "period": period,
                 "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/{directory}/{accession}-index.htm",
             })
-            if len(filings) == 6:
+            if facts and re.fullmatch(r"\d{4}-\d{2}-\d{2}", period or ""):
+                if form in {"10-K", "10-K/A", "20-F", "40-F"}:
+                    values = _statement_values(facts, accession, period, annual=True)
+                    if values:
+                        statements.append({**filings[-1], **values, "annual": True})
+                values = _statement_values(facts, accession, period)
+                if values:
+                    statements.append({**filings[-1], **values, "annual": False})
+            if len(filings) == 8:
                 break
-        return filings
+        # The SEC list is newest first, so a newer amended statement takes precedence.
+        unique = {}
+        for statement in statements:
+            unique.setdefault((statement["annual"], statement["period"]), statement)
+        return {"filings": filings, "statements": list(unique.values())}
     except (requests.RequestException, ValueError, TypeError, KeyError):
-        return []
+        logger.warning("Mini App SEC filings unavailable for %s", ticker)
+        return {"filings": [], "statements": []}
     finally:
         _SEC_LOCK.release()
 
@@ -148,18 +215,11 @@ async def _research(ticker, section):
         return {"metrics": {key: miniapp_market._finite(data.get(key))
                             for key in ("target_mean", "target_low", "target_high", "number_of_analysts")}}
 
-    data, earnings, filings = await asyncio.gather(
-        fundamentals.fetch_fundamentals(ticker),
+    reports, earnings = await asyncio.gather(
+        asyncio.to_thread(_sec_reports, ticker),
         asyncio.to_thread(_earnings, ticker),
-        asyncio.to_thread(_sec_filings, ticker),
     )
-    data = data or {}
-    fields = ("revenue", "revenue_growth", "profit_margin", "total_cash", "total_debt",
-              "operating_cash_flow", "free_cash_flow", "pe_ratio", "forward_pe")
-    return {
-        "metrics": {key: miniapp_market._finite(data.get(key)) for key in fields},
-        "earnings": earnings, "filings": filings,
-    }
+    return {**reports, "earnings": earnings}
 
 
 def research(ticker, section):
