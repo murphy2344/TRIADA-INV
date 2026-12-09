@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -53,10 +55,10 @@ class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
     async def test_recent_news_compares_publication_date_to_iso_text(self):
         db = FakeDatabase()
         db.rows = [
-            ("news-en", "Fed decision", "Publisher", "https://example.com/en",
-             "Original summary", "2026-12-08T12:00:00+00:00", 2, '{"subject":"Fed"}', "published"),
-            ("news-ru", "Fed decision", "Publisher", "https://example.com/ru",
-             "Original summary", "2026-12-08T12:00:00+00:00", 2,
+            ("news-en", "Publisher", "https://example.com/en",
+              "2026-12-08T12:00:00+00:00", 2, '{"subject":"Fed"}', "published"),
+            ("news-ru", "Publisher", "https://example.com/ru",
+              "2026-12-08T12:00:00+00:00", 2,
              '{"subject":"Решение ФРС","summary":"Ставка сохранена"}', "published"),
         ]
         with patch.object(storage.db_compat, "connect", return_value=db):
@@ -72,6 +74,28 @@ class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("processing_status = 'published'", sql)
         self.assertEqual(params[0], params[1].isoformat())
         self.assertEqual(params[1].tzinfo, timezone.utc)
+
+    async def test_cursor_walks_all_archived_articles_with_equal_dates(self):
+        timestamp = "2026-12-01T10:00:00+00:00"
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(storage, "DB_PATH", str(Path(directory) / "news.db")), \
+                    patch.object(storage.db_compat, "DATABASE_URL", ""):
+                async with storage.db_compat.connect(storage.DB_PATH) as db:
+                    await storage.init_sqlite_schema(db)
+                    for index in range(120):
+                        await db.execute(
+                            "INSERT INTO news_items (news_id, title, published_at, processing_status, analysis_json) VALUES (?, ?, ?, ?, ?)",
+                            (f"id-{index:03}", "source", timestamp, "published",
+                             '{"title":"Рыночное событие"}' if index % 20 else '{"title":"Untitled"}'),
+                        )
+                    await db.commit()
+                first, cursor = await storage.get_news_page()
+                second, cursor = await storage.get_news_page(before=cursor)
+                last, cursor = await storage.get_news_page(before=cursor)
+        ids = [row["id"] for row in first + second + last]
+        self.assertEqual(len(ids), 114)
+        self.assertEqual(ids, sorted(set(ids), reverse=True))
+        self.assertIsNone(cursor)
 
     async def test_archive_news_items_upserts_only_valid_records(self):
         db = FakeDatabase()

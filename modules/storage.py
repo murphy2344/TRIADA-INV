@@ -805,49 +805,67 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
 
 @failover.operation("news_items", write=False)
 async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
-    """Return recent published stories with the bot's Russian editorial text."""
+    stories, _ = await _read_news_page(limit, hours=hours)
+    return stories
+
+
+@failover.operation("news_items", write=False)
+async def get_news_page(limit: int = 50, before: tuple[str, str] | None = None):
+    return await _read_news_page(limit, before=before)
+
+
+async def _read_news_page(limit, *, before=None, hours=None):
+    """Page the published archive by publication date and immutable news ID."""
     import json
     import re
     from datetime import datetime, timedelta, timezone
 
-    safe_limit = max(1, min(int(limit), 100))
-    safe_hours = max(1, min(int(hours), 24 * 14))
-    # The archive stores publication dates as ISO text in both backends.
-    # Undated stories are recent only if they were first collected recently.
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=safe_hours)).replace(microsecond=0)
+    limit = max(1, min(int(limit), 100))
+    sort_date = "COALESCE(published_at, '')"
+    conditions = ["processing_status = 'published'", "analysis_json IS NOT NULL"]
+    parameters = []
+    if hours is not None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=max(1, min(int(hours), 24 * 14)))).replace(microsecond=0)
+        conditions.append(f"(published_at >= ? OR ({sort_date} = '' AND first_seen_at >= ?))")
+        parameters.extend((cutoff.isoformat(), cutoff))
+    if before is not None:
+        conditions.append(f"({sort_date} < ? OR ({sort_date} = ? AND news_id < ?))")
+        parameters.extend((before[0], before[0], before[1]))
+
+    scan_limit = limit * 3
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
-            "SELECT news_id, title, source, url, summary, published_at, "
-            "source_count, analysis_json, processing_status "
-            "FROM news_items WHERE processing_status = 'published' "
-            "AND analysis_json IS NOT NULL AND (published_at >= ? "
-            "OR (COALESCE(published_at, '') = '' AND first_seen_at >= ?)) "
-            "ORDER BY CASE WHEN published_at IS NULL OR published_at = '' THEN 1 ELSE 0 END, "
-            "published_at DESC, last_seen_at DESC LIMIT ?",
-            (cutoff.isoformat(), cutoff, safe_limit * 3),
+            "SELECT news_id, source, url, published_at, source_count, analysis_json, processing_status "
+            f"FROM news_items WHERE {' AND '.join(conditions)} "
+            f"ORDER BY {sort_date} DESC, news_id DESC LIMIT ?",
+            (*parameters, scan_limit + 1),
         ) as cursor:
             rows = await cursor.fetchall()
+
     result = []
-    for row in rows:
+    position = None
+    for index, row in enumerate(rows[:scan_limit], 1):
+        news_id, source, url, published_at, source_count, raw_analysis, status = row
+        position = (str(published_at or ""), str(news_id)) if index < len(rows) else None
         try:
-            analysis = json.loads(row[7]) if row[7] else None
+            analysis = json.loads(raw_analysis)
         except (TypeError, ValueError):
-            analysis = None
+            continue
         if not isinstance(analysis, dict):
             continue
-        title = analysis.get("headline_ru") or analysis.get("subject")
-        summary = analysis.get("summary_ru") or analysis.get("summary")
-        if not isinstance(title, str) or not re.search(r"[А-Яа-яЁё]{3,}", title):
+        title = next((value.strip() for value in (analysis.get("headline_ru"), analysis.get("subject"), analysis.get("title"))
+                      if isinstance(value, str) and re.search(r"[А-Яа-яЁё]{3,}", value)), "")
+        if not title:
             continue
+        summary = analysis.get("summary_ru") or analysis.get("summary")
         if not isinstance(summary, str) or not re.search(r"[А-Яа-яЁё]{3,}", summary):
             summary = ""
         result.append({
-            "id": row[0], "title": title.strip(), "source": row[2] or "",
-            "url": row[3] or "", "summary": summary.strip(),
-            "published_at": str(row[5] or ""), "source_count": int(row[6] or 1),
-            "analysis": analysis,
-            "status": row[8] or "collected",
+            "id": news_id, "title": title, "source": source or "",
+            "url": url or "", "summary": summary.strip(),
+            "published_at": str(published_at or ""), "source_count": int(source_count or 1),
+            "analysis": analysis, "status": status,
         })
-        if len(result) == safe_limit:
+        if len(result) == limit:
             break
-    return result
+    return result, position

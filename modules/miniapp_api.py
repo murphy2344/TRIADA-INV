@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import os
 from collections.abc import Callable
@@ -192,14 +194,33 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
     def miniapp_news():
         try:
             _verified_user(bot_token)
-            stories = asyncio.run(storage.get_recent_news(limit=50, hours=96))
         except MiniAppAuthError as exc:
             return _auth_error(exc)
+        try:
+            before = _news_cursor(request.args.get("before", ""))
+        except (ValueError, UnicodeError):
+            return jsonify({"ok": False, "error": "invalid_news_cursor"}), 400
+        try:
+            stories, next_position = asyncio.run(storage.get_news_page(limit=50, before=before))
         except Exception:
-            logger.exception("Mini App recent news read failed")
+            logger.exception("Mini App news archive read failed")
             return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
-        logger.info("Mini App news response stories=%d", len(stories))
-        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories}), 200
+        return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories,
+                        "next_cursor": _encode_news_cursor(next_position)}), 200
+
+    @app.get("/api/miniapp/exchange-sessions")
+    def miniapp_exchange_sessions():
+        try:
+            _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        try:
+            from modules.exchange_sessions import exchange_windows
+
+            return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "exchanges": exchange_windows()})
+        except Exception:
+            logger.exception("Mini App exchange sessions unavailable")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
 
     @app.get("/api/miniapp/market-mood")
     def miniapp_market_mood():
@@ -312,6 +333,25 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             logger.exception("Mini App alert delete failed")
             return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
         return jsonify({"ok": True, "alerts": _bounded(alerts, key="id")}), 200
+
+
+def _encode_news_cursor(position):
+    if position is None:
+        return None
+    return base64.urlsafe_b64encode(json.dumps(position, ensure_ascii=False).encode()).decode().rstrip("=")
+
+
+def _news_cursor(token):
+    if not token:
+        return None
+    if len(token) > 1024:
+        raise ValueError("cursor too long")
+    value = json.loads(base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True))
+    if not isinstance(value, list) or len(value) != 2 or not all(isinstance(item, str) for item in value):
+        raise ValueError("invalid cursor")
+    if len(value[0]) > 80 or not 1 <= len(value[1]) <= 550:
+        raise ValueError("invalid cursor fields")
+    return tuple(value)
 
 
 def _verified_user(bot_token: Callable[[], str]) -> dict[str, Any]:

@@ -302,7 +302,7 @@ class MiniAppAuthTests(unittest.TestCase):
 
     def test_news_and_track_record_use_persisted_storage(self):
         async def news(**_kwargs):
-            return [{"id": "n1", "title": "Saved news", "analysis": {"impact_level": "high"}}]
+            return [{"id": "n1", "title": "Saved news", "analysis": {"impact_level": "high"}}], ("2026-12-09", "n1")
 
         async def stats(**_kwargs):
             return {"total": 2, "correct": 1, "accuracy_pct": 50, "avg_pnl": 0, "recorded": 3, "pending": 1}
@@ -316,7 +316,7 @@ class MiniAppAuthTests(unittest.TestCase):
         headers = {"X-Telegram-Init-Data": signed_init_data()}
         with (
             patch("modules.miniapp_auth.time.time", return_value=NOW),
-            patch("modules.miniapp_api.storage.get_recent_news", news),
+            patch("modules.miniapp_api.storage.get_news_page", news),
             patch("modules.miniapp_api.storage.get_accuracy_stats", stats),
             patch("modules.miniapp_api.storage.get_track_record_by_category", categories),
             patch("modules.miniapp_api.storage.get_recent_recommendations", records),

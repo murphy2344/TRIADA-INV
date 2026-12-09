@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install test dependency
-        run: python -m pip install "python-telegram-bot>=22.6" flask requests groq aiohttp feedparser aiosqlite pytz beautifulsoup4 "psycopg[binary]>=3.2" pgserver==0.1.4 redislite==6.2.912183
+        run: python -m pip install "python-telegram-bot>=22.6" flask exchange-calendars==4.13.4 requests groq aiohttp feedparser aiosqlite pytz beautifulsoup4 "psycopg[binary]>=3.2" pgserver==0.1.4 redislite==6.2.912183
       - name: Compile news pipeline and storage
         run: python -m py_compile modules/news_sources.py modules/ai_analyzer.py modules/pipeline.py modules/storage.py modules/miniapp_auth.py modules/miniapp_api.py modules/miniapp_market.py main.py
       - name: Run offline tests
