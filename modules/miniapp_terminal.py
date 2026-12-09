@@ -139,12 +139,12 @@ def _sec_reports(ticker):
         try:
             response = requests.get(
                 f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json",
-                headers=SEC_HEADERS, timeout=5,
+                headers=SEC_HEADERS, timeout=(3, 12),
             )
             response.raise_for_status()
             facts = response.json().get("facts", {})
-        except (requests.RequestException, ValueError):
-            logger.warning("Mini App SEC statements unavailable for %s", ticker)
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Mini App SEC statements unavailable for %s: %s", ticker, type(exc).__name__)
         for form, filed, period, accession in zip(
             recent.get("form", []), recent.get("filingDate", []),
             recent.get("reportDate", []), recent.get("accessionNumber", []),
