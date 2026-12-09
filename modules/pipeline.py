@@ -7,6 +7,7 @@ import pytz
 from modules import news_sources, ai_analyzer, charting, media, formatter, miniapp_menu
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
+from modules.group_editions import EDITIONS
 
 logger = logging.getLogger(__name__)
 MSK = pytz.timezone("Europe/Moscow")
@@ -107,16 +108,14 @@ async def _persist_analysis_results(analyses: list[dict], status: str = "analyze
         await _set_news_state(news_id, status, analysis=analysis, post_type=analysis.get("post_type") or status)
 
 
-async def _archive_digest(kind, now, body, analyses):
+async def _archive_digest(kind, now, body, analyses=(), *, details=None):
     """Archive the same completed edition as the group, without re-running AI."""
     from datetime import timezone
-
-    titles = {"HOURLY": "Новости за час", "MORNING": "Утренний обзор",
-              "EVENING": "Вечерний обзор", "WEEKLY": "Итоги недели", "MONTHLY": "Итоги месяца"}
-    published_at = now.astimezone(timezone.utc).isoformat()
-    news_id = f"digest:{kind}:{published_at}"
     from html.parser import HTMLParser
     from urllib.parse import urlsplit
+
+    published_at = now.astimezone(timezone.utc).isoformat()
+    news_id = "digest:MARKET_PULSE" if kind == "MARKET_PULSE" else f"digest:{kind}:{published_at}"
 
     class EditionLinks(HTMLParser):
         def __init__(self):
@@ -142,7 +141,7 @@ async def _archive_digest(kind, now, body, analyses):
                 assets[ticker] = None
     links = EditionLinks()
     links.feed(body)
-    title = titles[kind]
+    title = EDITIONS[kind][1]
     summary = telegram_sender._plain_text(body).strip()
     await _archive_news_items([{
         "id": news_id, "title": title, "source": "TRIADA",
@@ -150,8 +149,19 @@ async def _archive_digest(kind, now, body, analyses):
         "publication": {
             "headline_ru": title, "summary_ru": summary, "affected_assets": list(assets)[:20],
             "edition": kind, "edition_links": links.urls[:20],
+            **({"edition_details": details} if details else {}),
         },
     }])
+
+
+async def _publish_group_edition(bot, kind, text, destination, *, media=None, analyses=(), details=None):
+    if media is None:
+        sent = await telegram_sender.send_text(bot, text, **destination)
+    else:
+        sent = await telegram_sender.send_photo_text(bot, media, text, **destination)
+    if sent:
+        await _archive_digest(kind, datetime.now(MSK), text, analyses, details=details)
+    return sent
 
 
 async def _mark_digest_items(analyses, collected, kind):
@@ -545,8 +555,9 @@ async def run_exchange_openings(bot, now=None):
             if await storage.get_meta(key) == session["open"]:
                 continue
             text = formatter.fmt_exchange_open(exchange["name"], exchange["symbol"], opening.astimezone(MSK))
-            sent = await telegram_sender.send_photo_text(
-                bot, "assets/stubs/exchange.jpg", text, **_topic_kwargs_for_key("markets")
+            sent = await _publish_group_edition(
+                bot, "EXCHANGE_OPEN", text, _topic_kwargs_for_key("markets"),
+                media="assets/stubs/exchange.jpg", analyses=[{"ticker": exchange["symbol"]}],
             )
             if sent:
                 await storage.set_meta(key, session["open"])
@@ -556,13 +567,14 @@ async def run_leaders(bot, admin_id: str = None) -> int:
     """Global top movers across supported international markets."""
     try:
         from modules import market_screener
-        movers = await asyncio.to_thread(market_screener.scan_top_movers)
-        if not movers:
+        movers = await market_screener.scan_top_movers()
+        if not any(movers.values()):
             logger.info("run_leaders: no global top movers available")
             return 0
         text = market_screener.format_screener_results("top_movers", movers)
-        ok = await telegram_sender.send_text(
-            bot, text, **_topic_kwargs_for_key("markets")
+        ok = await _publish_group_edition(
+            bot, "GLOBAL_LEADERS", text, _topic_kwargs_for_key("markets"),
+            analyses=[{"ticker": row["symbol"]} for rows in movers.values() for row in rows],
         )
         if ok:
             await storage.increment_stats()
@@ -579,11 +591,16 @@ async def run_leaders(bot, admin_id: str = None) -> int:
 async def update_market_pulse(bot, admin_id: str = None):
     """Обновляет закреплённое сообщение с пульсом рынка."""
     try:
-        text = await asyncio.to_thread(market_pulse.build_pulse_text)
+        snapshot = await asyncio.to_thread(market_pulse.collect_pulse)
+        if not any(row["value"] is not None for row in snapshot["quotes"]):
+            return False
+        text = market_pulse.build_pulse_text(snapshot)
         current_id = await storage.get_meta("pulse_message_id")
         new_id = await telegram_sender.update_pinned_message(bot, text, current_id)
         if new_id and new_id != current_id:
             await storage.set_meta("pulse_message_id", new_id)
+        if new_id:
+            await _archive_digest("MARKET_PULSE", datetime.now(MSK), text, details=snapshot)
         return bool(new_id)
     except Exception as e:
         logger.error(f"update_market_pulse error: {e}")
@@ -599,8 +616,12 @@ async def run_sector_heatmap(bot, admin_id: str = None) -> int:
             return 0
         text = formatter.fmt_sector_heatmap(changes, sector_heatmap.SECTORS)
         image = await asyncio.to_thread(sector_heatmap.generate_heatmap_image, changes)
-        ok = await telegram_sender.send_photo_text(
-            bot, image, text, **_topic_kwargs_for_key("markets")
+        ok = await _publish_group_edition(
+            bot, "SECTOR_HEATMAP", text, _topic_kwargs_for_key("markets"), media=image,
+            details={"sectors": [
+                {"symbol": symbol, "label": sector_heatmap.SECTORS.get(symbol, symbol), "change_pct": float(change)}
+                for symbol, change in changes.items()
+            ]},
         )
         if ok:
             await storage.increment_stats()
@@ -619,7 +640,10 @@ async def run_earnings_digest(bot, admin_id: str = None) -> int:
         upcoming = await asyncio.to_thread(earnings.check_upcoming, 3)
         text_upcoming = formatter.fmt_earnings_upcoming(upcoming)
         if text_upcoming:
-            if await telegram_sender.send_text(bot, text_upcoming, **_topic_kwargs_for_key("companies")):
+            if await _publish_group_edition(
+                bot, "EARNINGS_UPCOMING", text_upcoming, _topic_kwargs_for_key("companies"),
+                analyses=upcoming,
+            ):
                 await storage.increment_stats()
                 posted += 1
 
@@ -629,10 +653,14 @@ async def run_earnings_digest(bot, admin_id: str = None) -> int:
             key = f"earnings:{r['ticker']}:{r['date'].date().isoformat()}"
             if not await storage.get_meta(key):
                 new_recent.append(r)
-                await storage.set_meta(key, "posted")
         text_recent = formatter.fmt_earnings_recent(new_recent)
         if text_recent:
-            if await telegram_sender.send_text(bot, text_recent, **_topic_kwargs_for_key("companies")):
+            if await _publish_group_edition(
+                bot, "EARNINGS_RECENT", text_recent, _topic_kwargs_for_key("companies"),
+                analyses=new_recent,
+            ):
+                for row in new_recent:
+                    await storage.set_meta(f"earnings:{row['ticker']}:{row['date'].date().isoformat()}", "posted")
                 await storage.increment_stats()
                 posted += 1
 
@@ -653,7 +681,7 @@ async def run_earnings_today(bot, admin_id: str = None) -> int:
             return 0
 
         text = formatter.fmt_earnings_today(today)
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("companies"))
+        ok = await _publish_group_edition(bot, "EARNINGS_TODAY", text, _topic_kwargs_for_key("companies"), analyses=today)
         if ok:
             await storage.increment_stats()
             return 1
@@ -674,7 +702,7 @@ async def run_earnings_week(bot, admin_id: str = None) -> int:
             return 0
 
         text = formatter.fmt_earnings_week(week)
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("companies"))
+        ok = await _publish_group_edition(bot, "EARNINGS_WEEK", text, _topic_kwargs_for_key("companies"), analyses=week)
         if ok:
             await storage.increment_stats()
             return 1
@@ -697,7 +725,7 @@ async def run_sector_performance(bot, admin_id: str = None) -> int:
             return 0
 
         text = sector_performance.format_sector_performance(sectors)
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("markets"))
+        ok = await _publish_group_edition(bot, "SECTOR_PERFORMANCE", text, _topic_kwargs_for_key("markets"))
         if ok:
             await storage.increment_stats()
             return 1
@@ -710,7 +738,7 @@ async def run_sector_performance(bot, admin_id: str = None) -> int:
 
 
 async def run_technical_alerts(bot, admin_id: str = None) -> int:
-    """Только по ручной команде /alerts — убрано из расписания."""
+    """Publish new group technical signals with the day-long deduplication window."""
     import modules.technical_alerts as technical_alerts
 
     posted = 0
@@ -732,7 +760,12 @@ async def run_technical_alerts(bot, admin_id: str = None) -> int:
                 continue
 
             text = formatter.fmt_technical_alert(ticker, new_signals)
-            ok = await telegram_sender.send_text(bot, text, **_topic_kwargs({"ticker": ticker, "asset_class": "commodity" if ticker in {"GC=F", "CL=F"} else ("crypto" if ticker == "BTC-USD" else "equity") }))
+            ok = await _publish_group_edition(
+                bot, "TECHNICAL_ALERT", text,
+                _topic_kwargs({"ticker": ticker, "asset_class": "commodity" if ticker in {"GC=F", "CL=F"}
+                               else "crypto" if ticker == "BTC-USD" else "equity"}),
+                analyses=[{"ticker": ticker}],
+            )
             if ok:
                 await storage.increment_stats()
                 posted += 1
@@ -752,8 +785,8 @@ async def run_econ_calendar_weekly(bot, admin_id: str = None) -> int:
         text = formatter.fmt_econ_calendar_weekly(releases)
         if not text:
             return 0
-        ok = await telegram_sender.send_text(
-            bot, text, **_topic_kwargs_for_key("markets")
+        ok = await _publish_group_edition(
+            bot, "ECON_WEEK", text, _topic_kwargs_for_key("markets")
         )
         if ok:
             await storage.increment_stats()
@@ -775,8 +808,8 @@ async def run_econ_calendar_today(bot, admin_id: str = None) -> int:
         text = formatter.fmt_econ_calendar_today(releases)
         if not text:
             return 0
-        ok = await telegram_sender.send_text(
-            bot, text, **_topic_kwargs_for_key("markets")
+        ok = await _publish_group_edition(
+            bot, "ECON_TODAY", text, _topic_kwargs_for_key("markets")
         )
         if ok:
             await storage.increment_stats()
@@ -845,8 +878,8 @@ async def check_recommendations(bot=None, admin_id: str = None):
     if results and bot:
         text = formatter.fmt_track_record_result(results)
         if text:
-            ok = await telegram_sender.send_text(
-                bot, text, **_topic_kwargs_for_key("markets")
+            ok = await _publish_group_edition(
+                bot, "TRACK_RECORD", text, _topic_kwargs_for_key("markets"), analyses=results,
             )
             if ok:
                 await storage.increment_stats()
@@ -865,7 +898,7 @@ async def run_cot_report(bot, admin_id: str = None) -> int:
         text = formatter.fmt_cot_report(items)
         if not text:
             return 0
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("commodities"))
+        ok = await _publish_group_edition(bot, "COT_REPORT", text, _topic_kwargs_for_key("commodities"))
         if ok:
             await storage.increment_stats()
             return 1
@@ -888,7 +921,7 @@ async def run_13f_digest(bot, admin_id: str = None) -> int:
         text = formatter.fmt_13f_digest(items)
         if not text:
             return 0
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("companies"))
+        ok = await _publish_group_edition(bot, "FILINGS_13F", text, _topic_kwargs_for_key("companies"))
         if ok:
             await storage.increment_stats()
             return 1
@@ -914,7 +947,7 @@ async def run_market_snapshot(bot, admin_id: str = None) -> int:
         sentiment = await market_snapshot.get_market_sentiment()
         text += f"\n\n<b>Настроение рынка:</b> {sentiment}"
 
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("markets"))
+        ok = await _publish_group_edition(bot, "MARKET_SNAPSHOT", text, _topic_kwargs_for_key("markets"))
         if ok:
             await storage.increment_stats()
             return 1
@@ -937,7 +970,9 @@ async def run_screener_breakouts(bot, admin_id: str = None) -> int:
             return 0
 
         text = market_screener.format_screener_results("breakouts", results)
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("markets"))
+        ok = await _publish_group_edition(bot, "SCREENER_BREAKOUTS", text, _topic_kwargs_for_key("markets"),
+            analyses=[{"ticker": row["symbol"]} for row in results[:5]],
+        )
         if ok:
             await storage.increment_stats()
             return 1
@@ -955,12 +990,14 @@ async def run_screener_top_movers(bot, admin_id: str = None) -> int:
         from modules import market_screener
 
         results = await market_screener.scan_top_movers()
-        if not results:
+        if not any(results.values()):
             logger.info("run_screener_top_movers: no data")
             return 0
 
         text = market_screener.format_screener_results("top_movers", results)
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("markets"))
+        ok = await _publish_group_edition(bot, "SCREENER_TOP_MOVERS", text, _topic_kwargs_for_key("markets"),
+            analyses=[{"ticker": row["symbol"]} for rows in results.values() for row in rows],
+        )
         if ok:
             await storage.increment_stats()
             return 1
@@ -978,12 +1015,15 @@ async def run_fear_greed_dashboard(bot, admin_id: str = None) -> int:
         from modules import fear_greed
 
         indicators = await fear_greed.fetch_all_indicators()
-        if not indicators:
+        if not any(indicators.values()):
             logger.info("run_fear_greed_dashboard: no data available")
             return 0
 
         text = fear_greed.format_dashboard(indicators)
-        ok = await telegram_sender.send_text(bot, text, **_topic_kwargs_for_key("markets"))
+        ok = await _publish_group_edition(
+            bot, "FEAR_GREED", text, _topic_kwargs_for_key("markets"),
+            details={"crypto": indicators.get("fear_greed"), "vix": indicators.get("vix")},
+        )
         if ok:
             await storage.increment_stats()
             return 1

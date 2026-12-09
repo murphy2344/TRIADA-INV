@@ -1,7 +1,7 @@
 """Fear & Greed Dashboard - sentiment indicators visualization.
 
 Indicators:
-- CNN Fear & Greed Index (crypto)
+- Alternative.me Crypto Fear & Greed Index
 - VIX (volatility)
 - Put/Call Ratio
 - Market Breadth (advance/decline)
@@ -9,7 +9,7 @@ Indicators:
 """
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import aiohttp
@@ -27,12 +27,15 @@ async def get_fear_greed_crypto() -> dict[str, Any] | None:
                 timeout=aiohttp.ClientTimeout(total=10)
             ) as response:
                 data = await response.json()
-                value = int(data["data"][0]["value"])
-                classification = data["data"][0]["value_classification"]
-
+                reading = data["data"][0]
+                value = int(reading["value"])
+                if not 0 <= value <= 100:
+                    return None
                 return {
                     "value": value,
-                    "classification": classification,
+                    "classification": reading["value_classification"],
+                    "observed_at": datetime.fromtimestamp(int(reading["timestamp"]), timezone.utc).isoformat(),
+                    "source": "Alternative.me",
                     "emoji": _get_fng_emoji(value),
                 }
     except Exception as e:
@@ -63,8 +66,8 @@ async def get_vix_level() -> dict[str, Any] | None:
         if hist.empty:
             return None
 
-        current = hist["Close"].iloc[-1]
-        prev = hist["Close"].iloc[-2] if len(hist) >= 2 else current
+        current = float(hist["Close"].iloc[-1])
+        prev = float(hist["Close"].iloc[-2]) if len(hist) >= 2 else current
         change = current - prev
 
         # VIX interpretation
@@ -88,6 +91,8 @@ async def get_vix_level() -> dict[str, Any] | None:
             "value": current,
             "change": change,
             "level": level,
+            "observed_date": hist.index[-1].date().isoformat(),
+            "source": "Yahoo Finance",
             "emoji": emoji,
         }
     except Exception as e:
@@ -209,7 +214,7 @@ async def fetch_all_indicators() -> dict[str, Any]:
 
 def format_dashboard(indicators: dict[str, Any]) -> str:
     """Format Fear & Greed dashboard into readable message."""
-    timestamp = datetime.now().strftime("%d.%m.%Y %H:%M UTC")
+    timestamp = datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
 
     lines = [
         f"📊 <b>FEAR & GREED DASHBOARD</b> — {timestamp}\n"
