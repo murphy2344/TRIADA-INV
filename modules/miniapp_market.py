@@ -10,13 +10,13 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from modules import charting
+from modules import charting, miniapp_chart
 
 
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_LOCK = threading.Lock()
 _TICKER_RE = re.compile(r"^[A-Z0-9.^=-]{1,15}$")
-_PERIODS = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "5y"}
+_PERIODS = set(miniapp_chart.INTERVALS)
 MARKET_SYMBOLS = ("SPY", "QQQ", "BTC-USD")
 
 
@@ -119,12 +119,37 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
     period = normalize_period(period)
 
     def load():
-        current = quote(ticker, period)
-        if not current:
-            return None
-        info = charting._fetch_yfinance_info(ticker) or {}
+        interval = miniapp_chart.INTERVALS[period]
+        bars = miniapp_chart.history(ticker, period, interval)
+        daily = _cached(f"daily:{ticker}", 180, lambda: miniapp_chart.history(ticker, "5d", "1d"))
+        if not daily and interval == "1d":
+            daily = bars
+        session = miniapp_chart.session_summary(daily, bars if interval.endswith("m") else [])
+        latest = bars[-1] if bars else None
+        if latest or session:
+            price = session["close"] if session else latest["close"]
+            previous = session["previous_close"] if session else None
+            day_change = (price / previous - 1) * 100 if previous is not None and previous > 0 else None
+            range_start = previous if period == "1d" else (bars[0]["close"] if len(bars) > 1 else None)
+            range_change = (latest["close"] / range_start - 1) * 100 if latest and range_start and range_start > 0 else None
+            current = {
+                "symbol": ticker, "price": price, "change_pct": range_change,
+                "day_change_pct": day_change, "history": [bar["close"] for bar in bars],
+                "observed_at": latest["time"] if latest and (not session or latest["session_date"] == session["date"])
+                else (session["date"] if session else None),
+                "source": "Yahoo Finance",
+            }
+        else:
+            fallback = _latest_quote(ticker)
+            if not fallback:
+                return None
+            price, change = fallback
+            current = {"symbol": ticker, "price": price, "change_pct": None,
+                       "day_change_pct": change, "history": [], "source": "Finnhub / Twelve Data"}
+        info = _cached(f"asset-info:{ticker}", 900, lambda: charting._fetch_yfinance_info(ticker)) or {}
         return {
             **current,
+            "bars": bars, "interval": interval, "session": session,
             "name": str(info.get("longName") or info.get("shortName") or ticker)[:120],
             "exchange": str(info.get("exchange") or info.get("fullExchangeName") or "")[:60],
             "currency": str(info.get("currency") or "")[:10],
@@ -135,6 +160,8 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             "fifty_two_week_low": _finite(info.get("fiftyTwoWeekLow")),
             "fifty_two_week_high": _finite(info.get("fiftyTwoWeekHigh")),
             "volume": _finite(info.get("volume")),
+            "average_volume": _finite(info.get("averageVolume")),
+            "eps": _finite(info.get("trailingEps")),
             "sector": str(info.get("sector") or "")[:80],
             "industry": str(info.get("industry") or "")[:100],
             "beta": _finite(info.get("beta")),

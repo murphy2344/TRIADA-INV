@@ -52,6 +52,15 @@ export interface LiveQuote {
 }
 
 export interface AssetDetail extends LiveQuote {
+  bars?: PriceBar[];
+  interval?: string;
+  source?: string;
+  session?: {
+    date: string; close: number; previous_close: number | null;
+    open: number | null; high: number | null; low: number | null; volume: number | null;
+  } | null;
+  average_volume?: number | null;
+  eps?: number | null;
   name: string;
   exchange: string;
   currency: string;
@@ -67,6 +76,15 @@ export interface AssetDetail extends LiveQuote {
   beta: number | null;
   recommendation: string;
   target_mean_price: number | null;
+}
+
+export interface PriceBar {
+  time: string;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number;
+  volume: number | null;
 }
 
 export interface NewsStory {
