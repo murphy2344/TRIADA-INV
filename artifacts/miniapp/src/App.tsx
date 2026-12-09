@@ -23,6 +23,7 @@ import {
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
 import { MarketDirectory } from "./MarketDirectory";
+import { SessionSplash } from "./SessionSplash";
 import { MarketSessions, useExchangeWindows } from "./MarketSessions";
 import { useNews } from "./useNews";
 import { AssetResearch, assetTitle } from "./AssetResearch";
@@ -505,13 +506,11 @@ function LockedScreen({ invalid = false }: { invalid?: boolean }) {
   return <main className="locked"><TriangleLogo/><h1>{invalid ? "Не удалось подтвердить сессию" : "Откройте TRIADA-INV в Telegram"}</h1><p>{invalid ? "Закройте Mini App и откройте его заново через бота TRIADA-INV." : "Авторизация и доступ к персональным данным выполняются только через защищённый запуск Mini App."}</p><ShieldCheck size={22}/></main>;
 }
 
-function LoadingScreen() {
-  return <main className="locked"><TriangleLogo/><h1>Проверяем защищённую сессию</h1><p>Telegram initData подтверждается на сервере TRIADA-INV.</p><span className="loading-ring" /></main>;
-}
-
 function App() {
   const webApp = useMemo(() => initialiseTelegram(), []);
-  const preview = import.meta.env.DEV || new URLSearchParams(window.location.search).get("preview") === "1";
+  const params = new URLSearchParams(window.location.search);
+  const preview = import.meta.env.DEV || params.get("preview") === "1";
+  const [splashFinished, setSplashFinished] = useState(() => preview && params.get("splash") !== "1");
   const demoData = preview;
   const initData = webApp?.initData ?? "";
   const [target] = useState(() => readLaunchTarget(webApp));
@@ -603,8 +602,8 @@ function App() {
   useEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [screen, marketDetail, selectedTicker]);
 
   if (!webApp?.initData && !preview) return <LockedScreen />;
-  if (authStatus === "loading") return <LoadingScreen />;
   if (authStatus === "failed") return <LockedScreen invalid />;
+  if (!splashFinished) return <SessionSplash ready={authStatus === "ready"} onComplete={setSplashFinished} />;
 
   const open = (next: Screen) => {
     if (next === "markets") setMarketDetail(false);
