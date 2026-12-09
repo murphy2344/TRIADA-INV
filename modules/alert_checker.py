@@ -1,9 +1,9 @@
 """Background alert checker - runs every 5 minutes to check price alerts."""
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
-from modules import storage, smart_alerts, charting
+from modules import storage, smart_alerts, miniapp_market
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +59,10 @@ async def _check_price_alerts(bot, alerts: list) -> int:
 
     triggered_count = 0
 
-    for ticker, ticker_price in prices.items():
-        if ticker_price is None:
+    for ticker, quote in prices.items():
+        if not quote:
             continue
+        ticker_price = quote["price"]
 
         for alert in ticker_alerts[ticker]:
             target = alert['target_price']
@@ -83,7 +84,8 @@ async def _check_price_alerts(bot, alerts: list) -> int:
                         f"🔔 <b>Алерт сработал!</b>\n\n"
                         f"{emoji} <b>{escape(ticker)}</b> {text}\n"
                         f"Целевая цена: <code>{target:.4f}</code>\n"
-                        f"Текущая цена: <code>{ticker_price:.4f}</code>"
+                        f"Цена наблюдения: <code>{ticker_price:.4f}</code>\n"
+                        f"{escape(quote['source'])} · {escape(quote['observed_at'])}"
                     )
                     await bot.send_message(
                         chat_id=alert['user_id'],
@@ -145,7 +147,14 @@ def _fetch_prices(tickers: list) -> dict:
     result = {}
     for ticker in tickers:
         try:
-            result[ticker] = charting.get_current_price(ticker)
+            quote = miniapp_market.quote(ticker, "1d")
+            observed_at = (quote or {}).get("observed_at")
+            result[ticker] = None
+            if observed_at and len(observed_at) > 10:
+                observed = datetime.fromisoformat(observed_at)
+                age = datetime.now(timezone.utc) - observed
+                if timedelta(0) <= age <= timedelta(minutes=45):
+                    result[ticker] = quote
         except Exception as e:
             logger.error(f"Error fetching price for {ticker}: {e}")
             result[ticker] = None

@@ -89,6 +89,8 @@ def _load_earnings(ticker):
 _REPORT_TAGS = {
     "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "Revenue"),
     "net_income": ("NetIncomeLoss", "ProfitLoss"),
+    "gross_profit": ("GrossProfit",),
+    "operating_income": ("OperatingIncomeLoss", "ProfitLossFromOperatingActivities"),
     "eps": ("EarningsPerShareDiluted", "DilutedEarningsLossPerShare"),
 }
 

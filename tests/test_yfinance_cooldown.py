@@ -193,7 +193,7 @@ class YahooPriceCooldownTests(unittest.TestCase):
         self.assertIsNone(result)
         fetch.assert_called_once_with("AAPL", period="5d", interval="1h")
 
-    def test_alert_price_fetch_uses_shared_current_price_helper(self):
+    def test_alert_price_fetch_rejects_unknown_quote_time(self):
         # Stub optional storage modules so this focused unit test does not
         # require database dependencies in the offline test workflow.
         storage_stub = types.ModuleType("modules.storage")
@@ -203,9 +203,9 @@ class YahooPriceCooldownTests(unittest.TestCase):
             "modules.smart_alerts": smart_alerts_stub,
         }):
             from modules import alert_checker
-            with patch.object(charting, "get_current_price", side_effect=[123.4, None]) as fetch:
+            with patch.object(alert_checker.miniapp_market, "quote", side_effect=[{"price": 123.4}, None]) as fetch:
                 result = alert_checker._fetch_prices(["AAPL", "MSFT"])
-        self.assertEqual(result, {"AAPL": 123.4, "MSFT": None})
+        self.assertEqual(result, {"AAPL": None, "MSFT": None})
         self.assertEqual(fetch.call_count, 2)
 
 

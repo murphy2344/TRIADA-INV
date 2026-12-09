@@ -107,6 +107,61 @@ async def _persist_analysis_results(analyses: list[dict], status: str = "analyze
         await _set_news_state(news_id, status, analysis=analysis, post_type=analysis.get("post_type") or status)
 
 
+async def _archive_digest(kind, now, body, analyses):
+    """Archive the same completed edition as the group, without re-running AI."""
+    from datetime import timezone
+
+    titles = {"HOURLY": "Новости за час", "MORNING": "Утренний обзор",
+              "EVENING": "Вечерний обзор", "WEEKLY": "Итоги недели", "MONTHLY": "Итоги месяца"}
+    published_at = now.astimezone(timezone.utc).isoformat()
+    news_id = f"digest:{kind}:{published_at}"
+    from html.parser import HTMLParser
+    from urllib.parse import urlsplit
+
+    class EditionLinks(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.urls = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag != "a":
+                return
+            url = dict(attrs).get("href") or ""
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme in {"http", "https"} and parsed.hostname and url not in self.urls:
+                    self.urls.append(url)
+            except ValueError:
+                return
+
+    assets = {}
+    for item in analyses:
+        affected = item.get("affected_assets")
+        for ticker in [item.get("ticker"), *(affected if isinstance(affected, list) else [])]:
+            if isinstance(ticker, str):
+                assets[ticker] = None
+    links = EditionLinks()
+    links.feed(body)
+    title = titles[kind]
+    summary = telegram_sender._plain_text(body).strip()
+    await _archive_news_items([{
+        "id": news_id, "title": title, "source": "TRIADA",
+        "published_at": published_at, "summary": summary,
+        "publication": {
+            "headline_ru": title, "summary_ru": summary, "affected_assets": list(assets)[:20],
+            "edition": kind, "edition_links": links.urls[:20],
+        },
+    }])
+
+
+async def _mark_digest_items(analyses, collected, kind):
+    included = {item.get("_news_id") for item in analyses}
+    for item in collected:
+        if item["id"] in included:
+            await storage.mark_published(item["id"], item["title"], item["source"], item["url"], kind)
+            await dedup.mark_as_published(item["id"], item["title"])
+
+
 async def _track_recommendation(analysis: dict):
     """Сохраняет рекомендацию с текущей ценой для трек-рекорда."""
     ticker = analysis.get("ticker")
@@ -334,9 +389,8 @@ async def run_hourly(bot, admin_id: str = None):
 
     if ok:
         await _persist_analysis_results(analyses, "published")
-        for item in fresh:
-            await storage.mark_published(item["id"], item["title"], item["source"], item["url"], "HOURLY")
-            await dedup.mark_as_published(item["id"], item["title"])
+        await _archive_digest("HOURLY", now, body, analyses)
+        await _mark_digest_items(analyses, fresh, "HOURLY")
         for a in analyses:
             await dedup.mark_event_published(a.get("subject_en", ""), a.get("category", "market_move"))
         await storage.increment_stats()
@@ -383,9 +437,8 @@ async def run_morning(bot, admin_id: str = None):
 
     if ok:
         await _persist_analysis_results(analyses, "published")
-        for item in fresh:
-            await storage.mark_published(item["id"], item["title"], item["source"], item["url"], "MORNING")
-            await dedup.mark_as_published(item["id"], item["title"])
+        await _archive_digest("MORNING", now, body, analyses)
+        await _mark_digest_items(analyses, fresh, "MORNING")
         await storage.increment_stats()
         return 1
     else:
@@ -429,9 +482,8 @@ async def run_evening(bot, admin_id: str = None):
 
     if ok:
         await _persist_analysis_results(analyses, "published")
-        for item in fresh:
-            await storage.mark_published(item["id"], item["title"], item["source"], item["url"], "EVENING")
-            await dedup.mark_as_published(item["id"], item["title"])
+        await _archive_digest("EVENING", now, body, analyses)
+        await _mark_digest_items(analyses, fresh, "EVENING")
         await storage.increment_stats()
         return 1
     else:
@@ -454,6 +506,7 @@ async def run_weekly(bot, admin_id: str = None):
     )
     if ok:
         await _persist_analysis_results(analyses, "published")
+        await _archive_digest("WEEKLY", datetime.now(MSK), body, analyses)
         await storage.increment_stats()
         return 1
     return 0
@@ -471,18 +524,32 @@ async def run_monthly(bot, admin_id: str = None):
     )
     if ok:
         await _persist_analysis_results(analyses, "published")
+        await _archive_digest("MONTHLY", datetime.now(MSK), body, analyses)
         await storage.increment_stats()
         return 1
     return 0
 
 
-async def run_exchange_open(bot, exchange: str, index: str):
-    now  = datetime.now(MSK)
-    text = formatter.fmt_exchange_open(exchange, index, now)
-    photo = "assets/stubs/exchange.jpg"
-    await telegram_sender.send_photo_text(
-        bot, photo, text, **_topic_kwargs_for_key("markets")
-    )
+async def run_exchange_openings(bot, now=None):
+    """Announce a regular opening once using the Mini App trading calendar."""
+    from datetime import timedelta, timezone
+    from modules.exchange_sessions import exchange_windows
+
+    now = now or datetime.now(timezone.utc)
+    for exchange in await asyncio.to_thread(exchange_windows, now):
+        for session in exchange["sessions"]:
+            opening = datetime.fromisoformat(session["open"])
+            if not timedelta(0) <= now - opening < timedelta(minutes=10):
+                continue
+            key = f"exchange-open:{exchange['code']}"
+            if await storage.get_meta(key) == session["open"]:
+                continue
+            text = formatter.fmt_exchange_open(exchange["name"], exchange["symbol"], opening.astimezone(MSK))
+            sent = await telegram_sender.send_photo_text(
+                bot, "assets/stubs/exchange.jpg", text, **_topic_kwargs_for_key("markets")
+            )
+            if sent:
+                await storage.set_meta(key, session["open"])
 
 
 async def run_leaders(bot, admin_id: str = None) -> int:
@@ -723,8 +790,7 @@ async def run_econ_calendar_today(bot, admin_id: str = None) -> int:
 
 
 async def check_recommendations(bot=None, admin_id: str = None):
-    """Сверяет рекомендации старше 24 часов с реальным движением цены
-    и ПУБЛИКУЕТ результат в канал (long/short: цена тогда vs сейчас)."""
+    """Evaluate matured signals using the bars inside each original horizon."""
     pending = await storage.get_unchecked_recommendations()
     if not pending:
         return 0
@@ -735,8 +801,9 @@ async def check_recommendations(bot=None, admin_id: str = None):
             charting.get_price_metrics,
             rec["ticker"],
             rec["price_at_post"],
-            rec.get("posted_at"),
+            rec.get("entry_time") or rec.get("posted_at"),
             rec.get("recommendation", "long"),
+            rec.get("horizon_hours", 24),
         )
         if not metrics:
             logger.warning(
@@ -758,6 +825,7 @@ async def check_recommendations(bot=None, admin_id: str = None):
                 else -metrics["pnl_percent"]
             ),
             max_drawdown_percent=metrics["max_drawdown_percent"],
+            evaluated_at=metrics["evaluated_at"],
         )
         results.append({
             "ticker": rec["ticker"],

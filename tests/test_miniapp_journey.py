@@ -52,7 +52,7 @@ class MiniAppJourneyTests(unittest.IsolatedAsyncioTestCase):
         bot = AsyncMock()
         bot.send_message.side_effect = TimeoutError
         alert = {"id": 7, "user_id": 42, "ticker": "NVDA", "target_price": 10, "direction": "above"}
-        with patch.object(alert_checker, "_fetch_prices", return_value={"NVDA": 11}), \
+        with patch.object(alert_checker, "_fetch_prices", return_value={"NVDA": {"price": 11,"source": "Yahoo Finance","observed_at": "2026-12-09T14:30:00+00:00"}}), \
                 patch.object(alert_checker.storage, "mark_alert_triggered", new_callable=AsyncMock) as mark:
             result = await alert_checker._check_price_alerts(bot, [alert])
             self.assertEqual(result, 0)

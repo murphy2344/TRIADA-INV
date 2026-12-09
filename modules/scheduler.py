@@ -58,19 +58,8 @@ def build_scheduler(bot, admin_id: str) -> AsyncIOScheduler:
         args=[bot, admin_id], id="monthly"
     )
 
-    # Exchange openings
-    scheduler.add_job(
-        pipeline.run_exchange_open, "cron", hour=3, minute=0,
-        args=[bot, "Tokyo", "Nikkei 225"], id="tokyo"
-    )
-    scheduler.add_job(
-        pipeline.run_exchange_open, "cron", hour=11, minute=0,
-        args=[bot, "London", "FTSE 100"], id="london"
-    )
-    scheduler.add_job(
-        pipeline.run_exchange_open, "cron", hour=17, minute=30,
-        args=[bot, "New York", "S&P 500"], id="newyork"
-    )
+    # Use the same regular-session calendar as the Mini App.
+    scheduler.add_job(pipeline.run_exchange_openings, "cron", minute="*", args=[bot], id="exchange_openings")
 
     # Track record — раз в час сверяем рекомендации старше 24ч с реальным
     # движением цены и ПУБЛИКУЕМ результат в канал

@@ -43,6 +43,8 @@ function FinancialReports({ data }: { data: TerminalData }) {
   });
   const metrics = report ? [
     { label: "Выручка", value: report.revenue, previous: previous?.revenue, perShare: false },
+    { label: "Валовая прибыль", value: report.gross_profit, previous: previous?.gross_profit, perShare: false },
+    { label: "Операционная прибыль", value: report.operating_income, previous: previous?.operating_income, perShare: false },
     { label: "Чистая прибыль", value: report.net_income, previous: previous?.net_income, perShare: false },
     { label: "На акцию (EPS)", value: report.eps, previous: previous?.eps, perShare: true },
   ].filter(item => item.value != null) : [];

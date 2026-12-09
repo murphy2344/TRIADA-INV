@@ -3,7 +3,6 @@ import {
   Activity,
   BarChart3,
   Bell,
-  Bot,
   BrainCircuit,
   BriefcaseBusiness,
   ChevronRight,
@@ -13,7 +12,6 @@ import {
   LineChart,
   Newspaper,
   ShieldCheck,
-  Sparkles,
   Target,
   TrendingDown,
   TrendingUp,
@@ -219,8 +217,6 @@ function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stori
       ?? benchmark ?? visibleQuotes[0];
   const chartChange = (lead?.history.length ?? 0) > 1 ? lead?.change_pct : lead?.day_change_pct ?? lead?.change_pct;
   const observed = lead?.observed_at && new Date(lead.observed_at).toLocaleDateString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short" });
-  const periodChanges = visibleQuotes.flatMap(item => item.change_pct == null ? [] : [item.change_pct]);
-  const averageChange = periodChanges.length ? periodChanges.reduce((sum, value) => sum + value, 0) / periodChanges.length : null;
   const leadStory = stories.find(story => story.analysis?.impact_level === "high") ?? stories[0];
   return (
     <>
@@ -263,16 +259,6 @@ function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stori
 
       <MarketSessions exchanges={exchanges} onSelect={selectAsset}/>
 
-      <section className="panel intelligence-card">
-        <div className="agent-icon athena"><ShieldCheck size={19} /></div>
-        <div className="intelligence-copy">
-          <div className="agent-line"><span>ATHENA</span><span className="confidence">Расчёт по котировкам</span></div>
-          <h3>{averageChange == null ? "Сигнал пока не рассчитан" : averageChange >= .3 ? "Позитивный краткосрочный импульс" : averageChange <= -.3 ? "Повышенное давление продавцов" : "Смешанный рыночный режим"}</h3>
-          <p>Вывод строится только по доступным фактическим изменениям. Это не инвестиционная рекомендация.</p>
-          <div className="signal-row"><span>Среднее изменение <b>{fmtChange(averageChange)}</b></span><span>Активов <b>{periodChanges.length}</b></span></div>
-        </div>
-      </section>
-
       <div className="shortcut-grid">
         <button className="shortcut" onClick={() => open("analytics")}><span className="shortcut-icon"><BarChart3 size={20} /></span><span><b>Аналитика</b><small>Секторы и heatmap</small></span><ChevronRight size={17} /></button>
         <button className="shortcut" onClick={() => open("alerts")}><span className="shortcut-icon"><Bell size={20} /></span><span><b>Алерты</b><small>{overview?.alerts.length ?? 0} активных правил</small></span><ChevronRight size={17} /></button>
@@ -291,10 +277,6 @@ function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stori
         </div>
       </section>
 
-      <section>
-        <SectionHeader title="Новости рынка" action={<button className="text-action" onClick={() => open("news")}>Все новости</button>} />
-        {leadStory ? <div className="news-card" onClick={() => open("news")} role="button" tabIndex={0}><div className="news-meta"><span className="impact impact--high">{leadStory.analysis?.impact_level === "high" ? "Важное событие" : "Новость"}</span><span>{leadStory.published_at ? new Date(leadStory.published_at).toLocaleString("ru-RU") : "сейчас"}</span></div><h3>{leadStory.title}</h3><p>{leadStory.summary}</p><div className="ticker-row"><span className="source">{leadStory.source} · {leadStory.source_count} ист.</span></div></div> : <div className="empty-state">Свежие подтверждённые новости пока не получены.</div>}
-      </section>
     </>
   );
 }
@@ -324,6 +306,12 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const chartDate = lastBar && (lastBar.length === 10
     ? new Date(lastBar).toLocaleDateString("ru-RU", { timeZone: "UTC" })
     : `${new Date(lastBar).toLocaleString("ru-RU", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })} UTC`);
+  const observedAge = lastBar && lastBar.length > 10 ? Date.now() - Date.parse(lastBar) : null;
+  const quoteTiming = chartDate ? [
+    lastBar?.length === 10 ? "дневной бар" : "время наблюдения",
+    chartDate,
+    observedAge != null && observedAge > 45 * 60_000 ? "более 45 мин назад" : "",
+  ].filter(Boolean).join(" · ") : "время котировки неизвестно";
   const dayChange = asset?.day_change_pct;
   const priorClose = asset?.session?.previous_close;
   const dayDelta = asset && priorClose != null ? asset.price - priorClose : null;
@@ -339,7 +327,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
             ? `${dayDelta > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(dayDelta)} п. · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
         </div>
         <p className="freshness"><Clock3 size={13} /> {asset ? asset.source || (preview ? "Демонстрационные данные" : "Источник котировки не указан") : loading ? "Загружаем котировку…" : "Котировка временно недоступна"}
-          {chartDate ? ` · последний бар: ${chartDate}` : asset && " · время котировки неизвестно"}
+          {asset && ` · ${quoteTiming}`}
         </p>
       </section>
       <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>
@@ -395,18 +383,34 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
       const analysis = story.analysis ?? {};
       const impact = analysis.impact_level;
       const explanation = typeof analysis.impact_text === "string" ? analysis.impact_text : "";
+      const related = affectedSymbols(story);
+      const positions = new Set(overview?.portfolio.map(position => position.ticker.trim().toUpperCase()) ?? []);
+      const saved = new Set(overview?.watchlist.map(symbol => symbol.trim().toUpperCase()) ?? []);
+      const held = related.filter(symbol => positions.has(symbol));
+      const watched = related.filter(symbol => saved.has(symbol) && !positions.has(symbol));
+      const edition = typeof analysis.edition === "string";
+      const links = Array.isArray(analysis.edition_links)
+        ? analysis.edition_links.filter((link): link is string => typeof link === "string" && /^https?:\/\//i.test(link))
+        : [];
       const sourceUrl = /^https?:\/\//i.test(story.url) ? story.url : "";
       return <article className="event-card" key={story.id}>
         <div className="news-meta">
           <span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>
-            {impact === "high" ? "Высокое влияние" : impact === "medium" ? "Среднее влияние" : "Новость"}
+            {impact === "high" ? "Высокое влияние" : impact === "medium" ? "Среднее влияние" : edition ? "Дайджест TRIADA" : "Новость"}
           </span>
           <time dateTime={story.published_at ?? undefined}>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "Время неизвестно"}</time>
         </div>
-        <h2>{story.title}</h2><p>{story.summary}</p>
-        <div className="ticker-row">{affectedSymbols(story).slice(0, 5).map(symbol =>
+        <h2>{story.title}</h2><p className={edition ? "edition-summary" : undefined}>{story.summary}</p>
+        <div className="ticker-row">{related.slice(0, 5).map(symbol =>
           <button type="button" className="ticker-link" key={symbol} onClick={() => onSelect(symbol)}>{symbol} <ChevronRight size={12}/></button>)}</div>
+        {(held.length > 0 || watched.length > 0) && <p className="news-impact">
+          {[held.length ? `В портфеле: ${held.join(", ")}` : "", watched.length ? `В избранном: ${watched.join(", ")}` : ""].filter(Boolean).join(" · ")}
+        </p>}
         {explanation && <p className="news-impact"><b>Почему важно</b> {explanation}</p>}
+        {links.length > 0 && <details className="edition-sources"><summary>Источники · {links.length}</summary>
+          {links.map(link => <a key={link} className="event-more" href={link} target="_blank" rel="noopener noreferrer">
+            {link.replace(/^https?:\/\//i, "").split("/")[0]}<ChevronRight size={16} /></a>)}
+        </details>}
         {sourceUrl ? <a className="event-more" href={sourceUrl} target="_blank" rel="noopener noreferrer">
           {story.source || "Источник"} <ChevronRight size={16} /></a> : <span className="source">{story.source}</span>}
       </article>;
@@ -466,13 +470,46 @@ function PortfolioScreen({ overview, initData, onSelect }: {
 }
 
 function AiScreen({ open, initData, preview }: { open: (screen: Screen) => void; initData: string; preview: boolean }) {
-  const agents = [{name:'Apollo',role:'Первичный анализ',icon:Activity,cls:'apollo'},{name:'Athena',role:'Критик и риск',icon:ShieldCheck,cls:'athena'},{name:'Hermes',role:'Синтез и доставка',icon:Zap,cls:'hermes'}];
-  const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   const [ideas, setIdeas] = useState<Array<Record<string, unknown>>>([]);
-  const submit = async () => { if (!query.trim() || preview) return; setLoading(true); setError(""); try { const result = await runResearch(initData, query.trim()); setIdeas(result.ideas ?? []); if (result.error) setError(result.error); } catch { setError("Исследование временно недоступно. Попробуйте позже."); } finally { setLoading(false); } };
-  return <><section className="ai-hero"><div className="ai-mark"><Sparkles size={26} /></div><span className="eyebrow">TRIADA AI COUNCIL</span><h1>Исследуйте рынок глубже</h1><p>Фактические котировки, технические сигналы и риски по вашему портфелю и watchlist.</p></section><div className="agent-grid">{agents.map(({name,role,icon:Icon,cls}) => <div className="agent-card" key={name}><span className={`agent-icon ${cls}`}><Icon size={20} /></span><b>{name}</b><small>{role}</small></div>)}</div><section className="research-box"><textarea aria-label="Запрос к AI Lab" placeholder="Например: разберите риски моего портфеля…" value={query} onChange={event => setQuery(event.target.value)} /><button onClick={submit} disabled={loading || !query.trim() || preview}><Bot size={18} /> {loading ? "Анализируем…" : "Начать исследование"}</button></section>{error && <div className="empty-state">{error}</div>}{ideas.length > 0 && <section className="panel recent-research"><SectionHeader title="Результат" />{ideas.map((idea, index) => <div className="research-row" key={`${String(idea.ticker)}-${index}`}><span className="research-icon"><Activity size={18}/></span><span><b>{String(idea.ticker)} · {String(idea.action)}</b><small>{String(idea.reason)} · RSI {Number(idea.rsi ?? 0).toFixed(1)}</small></span><Change tone={Number(idea.score ?? 0) >= 0 ? "positive" : "negative"}>{Number(idea.score ?? 0) > 0 ? "+" : ""}{String(idea.score)}</Change></div>)}</section>}<section className="panel recent-research"><SectionHeader title="История" /><button className="research-row" onClick={() => open("history")}><span className="research-icon"><Target size={18}/></span><span><b>Track Record рекомендаций</b><small>Реальные сохранённые результаты</small></span><ChevronRight size={17}/></button></section></>;
+  const submit = async () => {
+    if (preview || loading) return;
+    setLoading(true);
+    setMessage("");
+    setIdeas([]);
+    try {
+      const result = await runResearch(initData);
+      setIdeas(result.ideas ?? []);
+      setMessage(result.error ?? (result.ideas?.length ? "" : "По выбранным активам нет сигналов."));
+    } catch {
+      setMessage("Сканер временно недоступен. Попробуйте позже.");
+    } finally {
+      setLoading(false);
+    }
+  };
+  return <>
+    <section className="ai-hero">
+      <h1>Сканер активов</h1>
+      <p>Технические сигналы по портфелю и избранному.</p>
+    </section>
+    <button className="primary-button" onClick={submit} disabled={loading || preview}>
+      <Activity size={18} /> {loading ? "Проверяем активы…" : "Проверить активы"}
+    </button>
+    {message && <div className="empty-state" role="status">{message}</div>}
+    {ideas.length > 0 && <section className="panel recent-research"><SectionHeader title="Сигналы" />
+      {ideas.map((idea, index) => <div className="research-row" key={`${String(idea.ticker)}-${index}`}>
+        <span className="research-icon"><Activity size={18}/></span>
+        <span><b>{String(idea.ticker)} · {String(idea.action)}</b><small>{String(idea.reason)}
+          {typeof idea.rsi === "number" && ` · RSI ${idea.rsi.toFixed(1)}`}</small></span>
+        {typeof idea.score === "number" && <Change tone={toneFor(idea.score)}>{idea.score > 0 ? "+" : ""}{idea.score}</Change>}
+      </div>)}
+    </section>}
+    <section className="panel recent-research"><button className="research-row" onClick={() => open("history")}>
+      <span className="research-icon"><Target size={18}/></span>
+      <span><b>Track Record</b><small>Зафиксированные результаты рекомендаций</small></span><ChevronRight size={17}/>
+    </button></section>
+  </>;
 }
 
 function AnalyticsScreen({ sectors, loading, onSelect }: { sectors: SectorPerformance[]; loading: boolean; onSelect: (ticker: string) => void }) {
@@ -499,7 +536,8 @@ function HistoryScreen({ data }: { data: TrackRecordData | null }) {
   const [filter, setFilter] = useState<"all" | "open" | "checked">("all");
   const records = (data?.records ?? []).filter(item => filter === "all" || (filter === "open" ? !item.checked : item.checked));
   const stats = data?.stats;
-  return <><section className="track-summary"><div><span className="eyebrow">ПРОВЕРЕННЫЕ СИГНАЛЫ</span><strong>{stats?.accuracy_pct == null ? "—" : `${stats.accuracy_pct}%`}</strong><small>{stats?.correct ?? 0} верных · {(stats?.total ?? 0) - (stats?.correct ?? 0)} неверных</small></div><div><span className="eyebrow">ОЖИДАЮТ ОЦЕНКИ</span><strong>{stats?.pending ?? 0}</strong><small>не включены в точность</small></div></section><p className="method-note">Срез за последние 30 дней. Непроверенные сигналы не включаются в точность; прошлая результативность не гарантирует будущую.</p><div className="filter-row"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Все</button><button className={filter === "open" ? "active" : ""} onClick={() => setFilter("open")}>Открытые</button><button className={filter === "checked" ? "active" : ""} onClick={() => setFilter("checked")}>Проверенные</button></div><div className="track-list">{records.length ? records.map(x => <div className="track-row" key={x.id}><span className="asset-logo">{x.ticker?.[0] ?? "?"}</span><span><b>{x.ticker || "MARKET"} · {x.recommendation.toUpperCase()}</b><small>{x.subject || `${x.horizon_hours ?? "—"} ч. · ${x.source}`}</small></span><span className="asset-price"><b>{x.pnl_percent == null ? "—" : fmtChange(x.pnl_percent)}</b><Change tone={!x.checked ? "neutral" : x.correct ? "positive" : "negative"}>{!x.checked ? "Открыта" : x.correct ? "Верно" : "Неверно"}</Change></span></div>) : <div className="empty-state">Сохранённых рекомендаций в этом фильтре нет.</div>}</div></>;
+  return <><section className="track-summary"><div><span className="eyebrow">ПРОВЕРЕННЫЕ СИГНАЛЫ</span><strong>{stats?.accuracy_pct == null ? "—" : `${stats.accuracy_pct}%`}</strong><small>{stats?.correct ?? 0} верных · {(stats?.total ?? 0) - (stats?.correct ?? 0)} неверных</small></div><div><span className="eyebrow">ОЖИДАЮТ ОЦЕНКИ</span><strong>{stats?.pending ?? 0}</strong><small>не включены в точность</small></div></section><p className="method-note">Срез за 30 дней. В точности учтены сигналы с ценой закрытия в пределах заданного горизонта. Доходность рассчитана до расходов.</p><div className="filter-row"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Все</button><button className={filter === "open" ? "active" : ""} onClick={() => setFilter("open")}>Открытые</button><button className={filter === "checked" ? "active" : ""} onClick={() => setFilter("checked")}>Проверенные</button></div><div className="track-list">{records.length ? records.map(x => <div className="track-row" key={x.id}><span className="asset-logo">{x.ticker?.[0] ?? "?"}</span><span><b>{x.ticker || "MARKET"} · {x.recommendation.toUpperCase()}</b><small>{x.subject || `${x.horizon_hours ?? "—"} ч. · ${x.source}`}</small><small>{x.horizon_hours ?? "—"} ч. · {x.evaluated_at ? new Date(x.evaluated_at).toLocaleString("ru-RU") : x.checked ? "Прежняя методика" : "Ожидает оценки"}</small>
+      {x.max_drawdown_percent != null && <small>Движение против сигнала {fmtChange(x.max_drawdown_percent)}</small>}</span><span className="asset-price"><b>{x.pnl_percent == null ? "—" : fmtChange(x.pnl_percent)}</b><Change tone={!x.checked ? "neutral" : x.correct ? "positive" : "negative"}>{!x.checked ? "Открыта" : x.correct ? "Верно" : "Неверно"}</Change></span></div>) : <div className="empty-state">Сохранённых рекомендаций в этом фильтре нет.</div>}</div></>;
 }
 
 function LockedScreen({ invalid = false }: { invalid?: boolean }) {
