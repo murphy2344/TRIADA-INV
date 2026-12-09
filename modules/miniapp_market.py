@@ -72,6 +72,7 @@ def quote(ticker_raw: str, period: str = "5d") -> dict[str, Any] | None:
                 "symbol": ticker, "price": price,
                 "change_pct": day_change if period == "1d" else None,
                 "day_change_pct": day_change, "history": [],
+                "source": "Finnhub / Twelve Data",
             }
         if len(values) > 240:
             values = [values[index * (len(values) - 1) // 239] for index in range(240)]
@@ -81,6 +82,7 @@ def quote(ticker_raw: str, period: str = "5d") -> dict[str, Any] | None:
             "change_pct": _finite(data.get("change_pct")),
             "history": values,
             "observed_at": data.get("observed_at"),
+            "source": "Yahoo Finance",
         }
 
     return _cached(f"quote:{ticker}:{period}", 180, load)

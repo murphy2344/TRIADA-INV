@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getTerminalSection, type TerminalData, type TerminalSection } from "./api";
+import { getTerminalSection, type Filing, type Statement, type TerminalData, type TerminalSection } from "./api";
 
 const labels: Record<string, string> = {
   rsi: "RSI (14)", sma_20: "SMA 20", sma_50: "SMA 50", sma_200: "SMA 200",
@@ -29,6 +29,53 @@ function metricValue(key: string, value: number) {
   return num.format(value);
 }
 
+function FilingLink({ filing, children }: { filing: Filing; children: string }) {
+  return <a className="report-source" href={filing.url} target="_blank" rel="noopener noreferrer">{children} ↗</a>;
+}
+
+function FinancialReports({ data }: { data: TerminalData }) {
+  const [selected, setSelected] = useState(0);
+  const statements = [...(data.statements ?? [])].sort((a, b) => Number(a.annual) - Number(b.annual) || b.period.localeCompare(a.period));
+  const report: Statement | undefined = statements[selected];
+  const metrics = report ? [
+    { label: "Выручка", value: report.revenue, perShare: false },
+    { label: "Чистая прибыль", value: report.net_income, perShare: false },
+    { label: "На акцию (EPS)", value: report.eps, perShare: true },
+  ].filter(item => item.value != null) : [];
+  const upcoming = (data.earnings ?? []).filter(item => new Date(item.date).getTime() > Date.now() && item.actual == null)
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
+  const periodLabel = (item: Statement) => item.annual
+    ? `Год · ${item.period.slice(0, 4)}`
+    : new Date(item.period).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" });
+  return <section className="panel report-panel screen-enter" aria-labelledby="report-title">
+    <div className="report-heading"><h3 id="report-title">Финансовые результаты</h3>{report && <span>{report.currency}</span>}</div>
+    {report ? <>
+      <div className="report-periods" aria-label="Отчётный период">
+        {statements.map((item, index) => <button key={`${item.period}:${item.annual}`} type="button"
+          aria-pressed={selected === index} onClick={() => setSelected(index)}>{periodLabel(item)}</button>)}
+      </div>
+      <div key={`${report.period}:${report.annual}`} className="report-result screen-enter" aria-live="polite">
+        <p>{report.annual ? "Финансовый год" : "Квартал"} до {dateLabel(report.period)}</p>
+        <dl className="report-metrics">{metrics.map(({ label, value, perShare }) => <div key={label}>
+          <dt>{label}</dt>
+          <dd>{new Intl.NumberFormat("ru-RU", {
+            style: "currency", currency: report.currency,
+            notation: perShare ? "standard" : "compact", maximumFractionDigits: 2,
+          }).format(value!)}</dd>
+        </div>)}</dl>
+        <footer><span>Опубликовано {dateLabel(report.filed)}</span>{report.url && <FilingLink filing={report}>Оригинал SEC</FilingLink>}</footer>
+      </div>
+    </> : <p className="directory-note">Показатели по отчётным периодам пока недоступны.</p>}
+    {upcoming && <div className="report-next"><span>Следующий отчёт · ожидается</span><strong>{dateLabel(upcoming.date)}</strong></div>}
+    {!!data.filings?.length && <details className="report-documents">
+      <summary>Архив документов SEC</summary>
+      {data.filings.map(item => <div key={item.url} className="report-document">
+        <span>{item.form} · {dateLabel(item.filed)}</span><FilingLink filing={item}>Оригинал</FilingLink>
+      </div>)}
+    </details>}
+  </section>;
+}
+
 export function AssetResearch({ ticker, section, initData, preview, onSelect }: {
   ticker: string; section: TerminalSection; initData: string; preview: boolean; onSelect: (ticker: string) => void;
 }) {
@@ -48,6 +95,12 @@ export function AssetResearch({ ticker, section, initData, preview, onSelect }: 
 
   if (failed) return <div className="empty-state" role="status">Данные временно недоступны. <button className="text-action"
     onClick={() => { setFailed(false); setRetry(value => value + 1); }}>Повторить</button></div>;
+  if (preview && section === "reports") return <FinancialReports data={{ statements: [
+    { annual: false, period: "2026-09-26", filed: "2026-10-29", currency: "USD", revenue: 91.2e9,
+      net_income: 22.4e9, eps: 1.53, form: "10-Q", url: "" },
+    { annual: false, period: "2026-06-27", filed: "2026-07-30", currency: "USD", revenue: 86.8e9,
+      net_income: 20.1e9, eps: 1.38, form: "10-Q", url: "" },
+  ] }} />;
   if (!data) return preview ? null : <p className="directory-note" role="status">Загружаем данные…</p>;
 
   if (section === "context") {
@@ -83,30 +136,14 @@ export function AssetResearch({ ticker, section, initData, preview, onSelect }: 
     </button>) : <p>Данные по компаниям сектора недоступны.</p>}
   </section>;
 
+  if (section === "reports") return <FinancialReports data={data} />;
+
   const values = Object.entries(data.metrics ?? {}).filter((entry): entry is [string, number] => entry[1] != null);
   return <>
     {values.length > 0 && <div className="metric-grid">{values.map(([key, value]) => <div className="metric" key={key}>
       <small>{labels[key]}</small><strong>{metricValue(key, value)}</strong>
     </div>)}</div>}
-    {section === "reports" && <section className="panel thesis-card">
-      <h3>Квартальные отчёты · EPS</h3>
-      {data.earnings?.length ? <div className="terminal-earnings">
-        <div><b>Дата</b><b>Прогноз</b><b>Факт</b><b>Сюрприз</b></div>
-        {data.earnings.map(item => <div key={item.date}>
-          <span>{dateLabel(item.date)}</span><span>{item.estimate == null ? "—" : num.format(item.estimate)}</span>
-          <span>{item.actual == null ? "—" : num.format(item.actual)}</span>
-          <span>{item.surprise_pct == null ? "—" : perc.format(item.surprise_pct / 100)}</span>
-        </div>)}
-      </div> : <p>Календарь и результаты пока недоступны.</p>}
-    </section>}
-    {section === "reports" && <section className="panel thesis-card">
-      <h3>Отчёты SEC EDGAR</h3>
-      {data.filings?.length ? data.filings.map(item => <a className="terminal-row" key={item.url} href={item.url}
-        target="_blank" rel="noopener noreferrer">
-        <span>{item.form}{item.period ? ` · период до ${dateLabel(item.period)}` : ""}</span><b>{dateLabel(item.filed)}</b>
-      </a>) : <p>Поставщик пока не вернул документы эмитента.</p>}
-    </section>}
-    {!values.length && section !== "reports" && <p className="empty-state">Поставщик пока не вернул показатели.</p>}
+    {!values.length && <p className="empty-state">Поставщик пока не вернул показатели.</p>}
     <p className="directory-note">Рыночные показатели: Yahoo Finance.{section === "technical" ? " Расчёт по дневным закрытиям." : ""}</p>
   </>;
 }

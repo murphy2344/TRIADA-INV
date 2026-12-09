@@ -174,3 +174,13 @@ The production bot must remain operational throughout this work. New UI surfaces
 - Telegram HMAC/freshness validation and `/api/miniapp/session` are implemented.
 - `/api/miniapp/overview` exposes bounded read-only portfolio, watchlist and active-alert data for the authenticated Telegram user only.
 - Market quotes, news, AI research and performance views remain demo-only until their verified API contracts are implemented.
+
+### Обзор и финансовые результаты
+
+График «Динамика рынка» использует защищённый маршрут карточки актива с периодом
+`1d`. Приоритет у SPY, затем отображается доступная история с указанием
+фактического тикера, источника и периода. Раздел «Отчётность» выводит выручку,
+чистую прибыль и разводнённый EPS из SEC EDGAR Company Facts. Показатели
+сопоставляются по номеру документа, дате окончания и длительности периода.
+Годовые показатели доступны отдельно. Если компания не раскрыла отдельные
+данные за четвёртый квартал, приложение не выводит их на основе годового EPS.

@@ -25,6 +25,7 @@ import triadaLogo from "./triada-logo.jpeg";
 import { MarketDirectory } from "./MarketDirectory";
 import { AssetResearch, assetTitle } from "./AssetResearch";
 import { PriceChart, SessionDetails } from "./PriceChart";
+import { formatQuote, quoteCurrency } from "./marketFormat";
 import {
   createSession,
   createAlert,
@@ -120,7 +121,7 @@ function Sparkline({ negative = false }: { negative?: boolean }) {
   );
 }
 
-function MarketChart({ values }: { values?: number[] }) {
+function MarketChart({ values, loading }: { values?: number[]; loading: boolean }) {
   const clean = (values ?? []).filter(Number.isFinite);
   const min = clean.length ? Math.min(...clean) : 0;
   const max = clean.length ? Math.max(...clean) : 1;
@@ -130,10 +131,13 @@ function MarketChart({ values }: { values?: number[] }) {
     const y = 138 - ((value - min) / Math.max(max - min, 0.000001)) * 124;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(" ");
+  if (clean.length < 2) return <div className={`overview-chart-status ${loading ? "is-loading" : ""}`} role="status">
+    {loading ? "Загружаем график…" : "История котировки временно недоступна"}
+  </div>;
   return (
-    <div className="market-chart" aria-label="График рынка">
+    <div className="market-chart chart-reveal" role="img" aria-label="График рынка">
       <div className="chart-grid" />
-      {clean.length > 1 ? <svg viewBox="0 0 360 150" preserveAspectRatio="none">
+      <svg aria-hidden="true" viewBox="0 0 360 150" preserveAspectRatio="none">
         <defs>
           <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={rising ? "#30d158" : "#ff453a"} stopOpacity="0.24" />
@@ -142,7 +146,7 @@ function MarketChart({ values }: { values?: number[] }) {
         </defs>
         <polygon className="area" points={`0,150 ${points} 360,150`} />
         <polyline className={rising ? "main-line" : "main-line line-red"} points={points} fill="none" />
-      </svg> : <div className="empty-state">История котировки временно недоступна</div>}
+      </svg>
       {clean.length > 1 && <><span className="chart-label chart-label--high">{max.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}</span><span className="chart-label chart-label--low">{min.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}</span></>}
     </div>
   );
@@ -152,10 +156,20 @@ const fmtPrice = (value: number | null | undefined, currency = "USD") => value =
 const fmtChange = (value: number | null | undefined) => value == null ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
 const toneFor = (value: number | null | undefined): Tone => value == null ? "neutral" : value >= 0 ? "positive" : "negative";
 
-function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset }: { open: (screen: Screen) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[]; stories: NewsStory[]; preview: boolean; selectAsset: (ticker: string) => void }) {
+function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stories, preview, selectAsset }: {
+  open: (screen: Screen) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[];
+  benchmark: AssetDetail | null; chartLoading: boolean; stories: NewsStory[];
+  preview: boolean; selectAsset: (ticker: string) => void;
+}) {
   const liveWatchlist = overview?.watchlist ?? [];
   const visibleQuotes: LiveQuote[] = liveQuotes.length ? liveQuotes.slice(0, 5) : preview ? quotes.map(q => ({ symbol: q.symbol, price: Number(q.price.replace(/[^0-9.]/g, "")), change_pct: Number(q.change.replace("−", "-").replace("%", "")), history: [] })) : [];
-  const lead = visibleQuotes[0];
+  const benchmarkReady = (benchmark?.history.length ?? 0) > 1;
+  const spyHistory = visibleQuotes.find(quote => quote.symbol === "SPY" && quote.history.length > 1);
+  const lead = benchmarkReady && benchmark?.symbol === "SPY" ? benchmark
+    : spyHistory ?? (benchmarkReady ? benchmark : visibleQuotes.find(quote => quote.history.length > 1))
+      ?? benchmark ?? visibleQuotes[0];
+  const chartChange = (lead?.history.length ?? 0) > 1 ? lead?.change_pct : lead?.day_change_pct ?? lead?.change_pct;
+  const observed = lead?.observed_at && new Date(lead.observed_at).toLocaleDateString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short" });
   const periodChanges = visibleQuotes.flatMap(item => item.change_pct == null ? [] : [item.change_pct]);
   const averageChange = periodChanges.length ? periodChanges.reduce((sum, value) => sum + value, 0) / periodChanges.length : null;
   const leadStory = stories[0];
@@ -163,18 +177,16 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
     <>
       <section className="hero">
         <div>
-          <span className="eyebrow"><span className="status-dot" /> АКТУАЛЬНЫЙ СРЕЗ РЫНКА</span>
           <h1>Рынок сегодня</h1>
-          <p>{averageChange == null ? "Загружаем подтверждённые котировки." : averageChange >= 0 ? "Основные отслеживаемые активы торгуются преимущественно в плюсе." : "В основных отслеживаемых активах преобладает снижение."}</p>
+          <p>{averageChange == null ? (chartLoading ? "Загружаем котировки…" : "Изменения за период пока недоступны.") : averageChange >= 0 ? "Основные отслеживаемые активы торгуются преимущественно в плюсе." : "В основных отслеживаемых активах преобладает снижение."}</p>
         </div>
-        <div className="risk-orb"><span>{averageChange == null ? "—" : Math.min(99, Math.max(1, Math.round(50 - averageChange * 8)))}</span><small>RISK</small></div>
       </section>
 
       <div className="quote-strip">
         {visibleQuotes.map((quote) => (
           <button className="quote-card" key={quote.symbol} onClick={() => selectAsset(quote.symbol)}>
             <div className="quote-top"><span className="symbol">{quote.symbol}</span><Change tone={toneFor(quote.change_pct ?? quote.day_change_pct)}>{fmtChange(quote.change_pct ?? quote.day_change_pct)}</Change></div>
-            <strong>{fmtPrice(quote.price)}</strong>
+            <strong>{formatQuote(quote.price, quote.symbol, quote.currency)}</strong>
             <small>{quote.symbol === "SPY" ? "ETF на S&P 500" : quote.symbol === "QQQ" ? "ETF на Nasdaq-100" : "Последняя котировка"}{quote.change_pct == null && quote.day_change_pct != null ? " · за день" : ""}</small>
             {preview && <Sparkline negative={(quote.change_pct ?? 0) < 0} />}
           </button>
@@ -182,13 +194,20 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
         {!visibleQuotes.length && <div className="empty-state">Провайдер котировок временно недоступен. TRIADA не подставляет демо-цены.</div>}
       </div>
 
-      <section className="panel chart-panel">
+      <section className="panel chart-panel overview-chart">
+        <h2>Динамика рынка</h2>
         <div className="chart-heading">
-          <div><span className="eyebrow">MARKET PERFORMANCE</span><strong>{lead?.symbol ?? "Рынок"}</strong></div>
-          <Change tone={toneFor(lead?.change_pct)}><TrendingUp size={14} /> {fmtChange(lead?.change_pct)}</Change>
+          {lead ? <button className="overview-chart-link" onClick={() => selectAsset(lead.symbol)}>
+            {lead.symbol}<ChevronRight size={17} />
+          </button> : <strong>SPY</strong>}
+          {chartChange != null && <Change tone={toneFor(chartChange)}>{fmtChange(chartChange)}</Change>}
         </div>
-        <MarketChart values={lead?.history} />
-        <div className="data-footnote"><Clock3 size={12} /> Последняя доступная котировка · источник с failover</div>
+        <MarketChart key={lead?.symbol} values={lead?.history} loading={chartLoading} />
+        {lead && <div className="data-footnote"><Clock3 size={12} />
+          {[preview ? "Демонстрационные данные" : lead.source, observed,
+            benchmarkReady && lead === benchmark ? benchmark?.interval === "1d" ? "Дневные бары" : "Торговая сессия" :
+              lead.history.length > 1 ? "5 дней" : "Последняя котировка"].filter(Boolean).join(" · ")}
+        </div>}
       </section>
 
       <section className="panel intelligence-card">
@@ -213,7 +232,7 @@ function HomeScreen({ open, overview, liveQuotes, stories, preview, selectAsset 
             <button className="asset-row" key={ticker} onClick={() => selectAsset(ticker)}>
               <span className="asset-logo">{ticker.slice(0, 1)}</span>
               <span className="asset-name"><b>{ticker}</b><small>Ваш watchlist</small></span>
-              {(() => { const q = liveQuotes.find(item => item.symbol === ticker); return <span className="asset-price"><b>{fmtPrice(q?.price)}</b><Change tone={toneFor(q?.change_pct)}>{fmtChange(q?.change_pct)}</Change></span>; })()}
+              {(() => { const q = liveQuotes.find(item => item.symbol === ticker); return <span className="asset-price"><b>{formatQuote(q?.price, ticker, q?.currency)}</b><Change tone={toneFor(q?.change_pct)}>{fmtChange(q?.change_pct)}</Change></span>; })()}
             </button>
           )) : <div className="empty-state">Добавьте тикеры через команду /watch в боте.</div>}
         </div>
@@ -246,9 +265,8 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
     const assets: unknown = story.analysis?.affected_assets;
     return Array.isArray(assets) && assets.some(value => typeof value === "string" && newsAliases.includes(value.trim().toUpperCase()));
   }).slice(0, 4);
-  const displayPrice = isIndex && asset?.price != null
-    ? `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(asset.price)} ${ticker === "^TNX" ? "%" : "п."}`
-    : fmtPrice(asset?.price, asset?.currency ?? "");
+  const currency = quoteCurrency(ticker, asset?.currency);
+  const displayPrice = formatQuote(asset?.price, ticker, currency);
   const lastBar = asset?.observed_at;
   const chartDate = lastBar && (lastBar.length === 10
     ? new Date(lastBar).toLocaleDateString("ru-RU", { timeZone: "UTC" })
@@ -260,10 +278,10 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
     <>
       <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
-        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange, asset?.currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
+        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange, currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
         <div className="asset-quote"><strong>{loading && !asset ? "…" : displayPrice}</strong>
-          {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${fmtPrice(dayDelta, asset?.currency ?? "")} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
+          {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${formatQuote(dayDelta, ticker, currency)} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
           {ticker !== "^TNX" && isIndex && dayChange != null && <Change tone={toneFor(dayChange)}>{dayDelta != null
             ? `${dayDelta > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(dayDelta)} п. · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
         </div>
@@ -367,6 +385,8 @@ function App() {
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [overview, setOverview] = useState<PersonalOverview | null>(null);
   const [liveQuotes, setLiveQuotes] = useState<LiveQuote[]>([]);
+  const [benchmark, setBenchmark] = useState<AssetDetail | null>(null);
+  const [chartLoading, setChartLoading] = useState(!preview);
   const [stories, setStories] = useState<NewsStory[]>([]);
   const [trackRecord, setTrackRecord] = useState<TrackRecordData | null>(null);
   const [newsStatus, setNewsStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -410,6 +430,22 @@ function App() {
   useEffect(() => {
     if (preview || authStatus !== "ready") return;
     const controller = new AbortController();
+    async function loadBenchmark() {
+      const spy = await getAsset(initData, "SPY", "1d", controller.signal).then(result => result.asset).catch(() => null);
+      if (controller.signal.aborted) return;
+      if (spy) setBenchmark(spy);
+      if ((spy?.history.length ?? 0) < 2) {
+        const btc = await getAsset(initData, "BTC-USD", "1d", controller.signal).then(result => result.asset).catch(() => null);
+        if (!controller.signal.aborted && (btc?.history.length ?? 0) > 1) setBenchmark(btc);
+      }
+    }
+    void loadBenchmark().finally(() => { if (!controller.signal.aborted) setChartLoading(false); });
+    return () => controller.abort();
+  }, [authStatus, initData, preview]);
+
+  useEffect(() => {
+    if (preview || authStatus !== "ready") return;
+    const controller = new AbortController();
     setNewsStatus("loading");
     getNews(initData, controller.signal).then(result => {
       if (controller.signal.aborted) return;
@@ -443,7 +479,7 @@ function App() {
     return () => controller.abort();
   }, [authStatus, initData, preview, screen, sectors.length]);
 
-  useEffect(() => { window.scrollTo({ top: 0, behavior: "smooth" }); }, [screen]);
+  useEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [screen, marketDetail, selectedTicker]);
 
   if (!webApp?.initData && !preview) return <LockedScreen />;
   if (authStatus === "loading") return <LoadingScreen />;
@@ -495,8 +531,10 @@ function App() {
         <span className="screen-title">{screenTitles[screen]}</span>
         <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
       </header>
-      <main className="content">
-        {screen === "home" && <HomeScreen open={open} overview={overview} liveQuotes={liveQuotes} stories={stories} preview={preview} selectAsset={selectAsset}/>}
+      <main className="content screen-enter" key={screen}>
+        {screen === "home" && <HomeScreen open={open} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
+          ? { ...previewAsset, symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717.2, 720, 719.5, 720.7, 722.1, 721.4, 724.36], interval: "5m" }
+          : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} selectAsset={selectAsset}/>}
         {screen === "markets" && <>
           <div hidden={marketDetail}>
             <MarketDirectory initData={initData} preview={preview} active={!marketDetail}
