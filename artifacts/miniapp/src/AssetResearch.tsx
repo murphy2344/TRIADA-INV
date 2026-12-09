@@ -37,13 +37,20 @@ function FinancialReports({ data }: { data: TerminalData }) {
   const [selected, setSelected] = useState(0);
   const statements = [...(data.statements ?? [])].sort((a, b) => Number(a.annual) - Number(b.annual) || b.period.localeCompare(a.period));
   const report: Statement | undefined = statements[selected];
+  const previous = report && statements.find(item => {
+    const days = (Date.parse(report.period) - Date.parse(item.period)) / 86_400_000;
+    return item.annual === report.annual && item.currency === report.currency && days >= 350 && days <= 380;
+  });
   const metrics = report ? [
-    { label: "Выручка", value: report.revenue, perShare: false },
-    { label: "Чистая прибыль", value: report.net_income, perShare: false },
-    { label: "На акцию (EPS)", value: report.eps, perShare: true },
+    { label: "Выручка", value: report.revenue, previous: previous?.revenue, perShare: false },
+    { label: "Чистая прибыль", value: report.net_income, previous: previous?.net_income, perShare: false },
+    { label: "На акцию (EPS)", value: report.eps, previous: previous?.eps, perShare: true },
   ].filter(item => item.value != null) : [];
   const upcoming = (data.earnings ?? []).filter(item => new Date(item.date).getTime() > Date.now() && item.actual == null)
     .sort((a, b) => a.date.localeCompare(b.date))[0];
+  const consensus = report && !report.annual ? (data.earnings ?? []).find(item =>
+    item.date.startsWith(report.filed) && item.estimate != null && item.actual != null
+    && report.eps != null && Math.abs(item.actual - report.eps) < .005) : undefined;
   const periodLabel = (item: Statement) => item.annual
     ? `Год · ${item.period.slice(0, 4)}`
     : new Date(item.period).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" });
@@ -56,13 +63,16 @@ function FinancialReports({ data }: { data: TerminalData }) {
       </div>
       <div key={`${report.period}:${report.annual}`} className="report-result screen-enter" aria-live="polite">
         <p>{report.annual ? "Финансовый год" : "Квартал"} до {dateLabel(report.period)}</p>
-        <dl className="report-metrics">{metrics.map(({ label, value, perShare }) => <div key={label}>
+        <dl className="report-metrics">{metrics.map(({ label, value, previous, perShare }) => <div key={label}>
           <dt>{label}</dt>
           <dd>{new Intl.NumberFormat("ru-RU", {
             style: "currency", currency: report.currency,
             notation: perShare ? "standard" : "compact", maximumFractionDigits: 2,
           }).format(value!)}</dd>
+          {value != null && previous != null && previous > 0 && <dd className="report-yoy">{perc.format(value / previous - 1)} г/г</dd>}
         </div>)}</dl>
+        {consensus && <p className="report-consensus">Консенсус EPS {num.format(consensus.estimate!)} {report.currency}
+          {consensus.surprise_pct != null && ` · сюрприз ${perc.format(consensus.surprise_pct / 100)}`} · Yahoo Finance</p>}
         <footer><span>Опубликовано {dateLabel(report.filed)}</span>{report.url && <FilingLink filing={report}>Оригинал SEC</FilingLink>}</footer>
       </div>
     </> : <p className="directory-note">Показатели по отчётным периодам пока недоступны.</p>}

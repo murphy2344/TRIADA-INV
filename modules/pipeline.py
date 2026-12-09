@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 import pytz
 
-from modules import news_sources, ai_analyzer, charting, media, formatter
+from modules import news_sources, ai_analyzer, charting, media, formatter, miniapp_menu
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
 
@@ -220,9 +220,10 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
             source += f" + ещё {len(corroborating) - 1} источн."
         url = item.get("url") or ""
         caption = formatter.fmt_breaking(analysis, source, url, chip_data)
+        asset_url = miniapp_menu.asset_link(getattr(bot, "username", ""), ticker)
         ok, send_detail = await telegram_sender.send_photo_text_detailed(
             bot, media_obj, caption,
-            reply_markup=formatter.breaking_keyboard(analysis, url),
+            reply_markup=formatter.breaking_keyboard(analysis, url, asset_url),
             **_topic_kwargs(analysis)
         )
         if not ok:

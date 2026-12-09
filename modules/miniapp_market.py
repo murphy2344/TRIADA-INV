@@ -7,7 +7,7 @@ import math
 import re
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from modules import charting, miniapp_chart, miniapp_history
@@ -207,6 +207,109 @@ async def sectors() -> list[dict[str, Any]]:
         return sorted(results, key=lambda item: item["change_pct"], reverse=True)
 
     return await asyncio.to_thread(_cached, "sectors", 300, lambda: asyncio.run(collect()))
+
+
+def _fresh_market_date(value):
+    if not value:
+        return None
+    try:
+        date_value = datetime.fromisoformat(value).date()
+    except (TypeError, ValueError):
+        return None
+    age = datetime.now(timezone.utc).date() - date_value
+    return date_value.isoformat() if timedelta(0) <= age <= timedelta(days=4) else None
+
+
+def _daily_move(ticker):
+    bars = _cached(f"daily:{ticker}", 180, lambda: miniapp_chart.history(ticker, "5d", "1d"))
+    if len(bars) < 2:
+        return None
+    day = _fresh_market_date(bars[-1]["time"])
+    previous = bars[-2]["close"]
+    if not day or previous <= 0:
+        return None
+    return {"symbol": ticker, "change_pct": (bars[-1]["close"] / previous - 1) * 100, "date": day}
+
+
+async def market_mood():
+    async def collect():
+        benchmark = await asyncio.to_thread(_daily_move, "SPY")
+        volatility = await asyncio.to_thread(_daily_move, "^VIX")
+        groups = await sectors()
+        day = benchmark["date"] if benchmark else (volatility or {}).get("date")
+        comparable = [item for item in groups if day and _fresh_market_date(item.get("observed_at")) == day]
+        rising = sum(item["change_pct"] > 0 for item in comparable)
+        falling = sum(item["change_pct"] < 0 for item in comparable)
+        signals = []
+        if benchmark:
+            change = benchmark["change_pct"]
+            signals.append((change > 0) - (change < 0))
+        if volatility and volatility["date"] == day:
+            change = volatility["change_pct"]
+            signals.append((change < 0) - (change > 0))
+        else:
+            volatility = None
+        if len(comparable) >= 6:
+            signals.append((rising > falling) - (rising < falling))
+        score = sum(signals)
+        label = "Данных мало" if len(signals) < 2 else "Оптимизм" if score >= 2 else "Осторожность" if score <= -2 else "Нейтрально"
+        return {"label": label, "date": day, "spy": benchmark, "vix": volatility,
+                "sectors": {"rising": rising, "falling": falling, "total": len(comparable)}}
+
+    return await asyncio.to_thread(_cached, "overview-mood", 300, lambda: asyncio.run(collect()))
+
+
+def _holding_currency(ticker):
+    if ticker.startswith("^") or ticker.endswith(("=X", "=F")):
+        return None
+    crypto = re.fullmatch(r"[A-Z0-9]{2,12}-(USD|EUR|GBP|JPY|CAD|CHF|AUD|BRL|RUB)", ticker)
+    if crypto:
+        return crypto[1], 1
+    info = _cached(f"asset-info:{ticker}", 900, lambda: charting._fetch_yfinance_info(ticker)) or {}
+    currency = info.get("currency")
+    if currency == "GBp":
+        return "GBP", .01
+    if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency):
+        return currency, 1
+    return None
+
+
+async def portfolio_valuation(portfolio, offset=0):
+    positions = []
+    rates = {"USD": {"rate": 1, "date": None}}
+    for row in portfolio[offset:offset + 10]:
+        try:
+            ticker = normalize_ticker(row["ticker"])
+        except ValueError:
+            ticker = row["ticker"]
+            positions.append({"ticker": ticker, "quantity": row["quantity"], "average": row["avg_price"],
+                              "currency": None, "price": None, "fx": None, "value_usd": None})
+            continue
+        currency = await asyncio.to_thread(_holding_currency, ticker)
+        current = await asyncio.to_thread(quote, ticker, "1d")
+        if currency and currency[0] not in rates:
+            code = currency[0]
+            direct = await asyncio.to_thread(quote, f"{code}USD=X", "1d")
+            day = _fresh_market_date((direct or {}).get("observed_at"))
+            amount = _finite((direct or {}).get("price"))
+            if not day or amount is None or amount <= 0:
+                inverse = await asyncio.to_thread(quote, f"USD{code}=X", "1d")
+                day = _fresh_market_date((inverse or {}).get("observed_at"))
+                inverse_amount = _finite((inverse or {}).get("price"))
+                amount = 1 / inverse_amount if inverse_amount and inverse_amount > 0 else None
+            rates[code] = {"rate": amount, "date": day} if day and amount and amount > 0 else None
+        amount = _finite((current or {}).get("price"))
+        quote_day = _fresh_market_date((current or {}).get("observed_at"))
+        unit, multiplier = currency or (None, 1)
+        rate = rates.get(unit)
+        positions.append({
+            "ticker": ticker, "quantity": row["quantity"], "average": row["avg_price"] * multiplier,
+            "currency": unit, "price": amount * multiplier if amount is not None and unit else None,
+            "observed_at": (current or {}).get("observed_at"), "fx": rate,
+            "value_usd": amount * multiplier * row["quantity"] * rate["rate"]
+            if amount is not None and rate and quote_day else None,
+        })
+    return {"base": "USD", "positions": positions, "total_positions": len(portfolio), "offset": offset}
 
 
 async def research(portfolio: list[dict], watchlist: list[str]) -> dict[str, Any]:

@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 import threading
-from datetime import date
+from datetime import date, datetime, timezone
 
 import requests
 
@@ -63,6 +63,16 @@ def search_symbols(query, category):
 
 
 def _earnings(ticker):
+    return miniapp_market._cached(f"earnings-dates:{ticker}", 900, lambda: _load_earnings(ticker))
+
+
+def upcoming_earnings(ticker):
+    today = datetime.now(timezone.utc).date()
+    dates = [date.fromisoformat(item["date"][:10]) for item in _earnings(ticker) if item["actual"] is None]
+    return min((day for day in dates if day >= today), default=None)
+
+
+def _load_earnings(ticker):
     from modules import earnings
 
     frame = earnings._get_earnings_df(ticker)
