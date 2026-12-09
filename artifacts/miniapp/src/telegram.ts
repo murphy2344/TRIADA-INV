@@ -18,8 +18,8 @@ declare global {
 
 export function initialiseTelegram(): TelegramWebApp | undefined {
   const webApp = window.Telegram?.WebApp;
-  webApp?.setHeaderColor?.("#08090b");
-  webApp?.setBackgroundColor?.("#08090b");
+  webApp?.setHeaderColor?.("#000000");
+  webApp?.setBackgroundColor?.("#000000");
   webApp?.ready();
   webApp?.expand();
   return webApp;

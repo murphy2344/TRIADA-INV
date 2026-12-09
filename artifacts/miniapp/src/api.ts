@@ -229,8 +229,26 @@ export async function getAsset(initData: string, ticker: string, period = "1mo",
   return apiRequest<{ ok: true; as_of: string; asset: AssetDetail }>(`/api/miniapp/asset/${encodeURIComponent(ticker)}?period=${encodeURIComponent(period)}`, initData, { signal });
 }
 
-export async function getNews(initData: string, signal?: AbortSignal) {
-  return apiRequest<{ ok: true; as_of: string; stories: NewsStory[] }>("/api/miniapp/news", initData, { signal });
+export function getNews(initData: string, signal?: AbortSignal, before?: string) {
+  const params = before ? `?before=${encodeURIComponent(before)}` : "";
+  return apiRequest<{ as_of: string; stories: NewsStory[]; next_cursor?: string | null }>(`/api/miniapp/news${params}`, initData, { signal });
+}
+
+export type ExchangeSession = {
+  open: string;
+  close: string;
+  break_start: string | null;
+  break_end: string | null;
+};
+export type ExchangeWindows = {
+  code: string;
+  name: string;
+  symbol: string;
+  sessions: ExchangeSession[];
+};
+
+export function getExchangeSessions(initData: string, signal: AbortSignal) {
+  return apiRequest<{ exchanges: ExchangeWindows[] }>("/api/miniapp/exchange-sessions", initData, { signal });
 }
 
 export async function getAnalytics(initData: string, signal?: AbortSignal) {
