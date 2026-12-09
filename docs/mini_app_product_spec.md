@@ -227,3 +227,23 @@ The production bot must remain operational throughout this work. New UI surfaces
 - **Sessions:** Tokyo, London and New York use the same exchange-calendar schedules for Mini App and group notifications. Mini App renders local time. The scheduler retries within ten minutes of opening and records successful delivery per exchange session. A live Telegram delivery test requires a writable test chat or an existing recipient's explicit test request.
 - **Reports:** Revenue, gross profit, operating profit, net income and diluted EPS come from SEC facts for the same filing and fiscal period when present. Year-on-year comparison requires two matching period types, fiscal dates and currencies.
 - **Infrastructure:** The Render blueprint declares the readiness path. Check the existing Render service's runtime setting independently and use the read-only readiness endpoint for verification.
+
+### Telegram group publications
+
+The public group publishing jobs and Mini App share the archived edition.
+After Telegram confirms a delivery, the bot stores its Russian text, source links
+and any available asset tags. The authenticated group archive filters by the
+edition's server-side type, with cursor pagination. The pinned Market Pulse
+stores one current snapshot under a stable key. The Mini App Overview includes
+shortcuts and readings from the latest published Pulse and Fear & Greed
+editions. The publication timestamp is separate from the provider's observation
+date. Crypto Fear & Greed and US equity VIX are displayed as distinct measures.
+
+The catalog covers breaking news and five digests, the global pulse and
+market snapshot, sentiment, global leaders, both screeners, sector rotation
+and heatmap, openings, group technical signals, Track Record results,
+macro and earnings calendars, earnings releases, COT and 13F. Personal alert
+deliveries, administrative notices and operational monitoring stay outside the
+public archive. The current bot's market coverage is global. Existing news
+and digest rows remain readable. Editions absent from the archive appear after
+the bot next delivers them. Existing Telegram history is not imported.

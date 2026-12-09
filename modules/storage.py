@@ -74,6 +74,11 @@ async def init_sqlite_schema(db):
     if "retry_count" not in news_columns:
         await db.execute("ALTER TABLE news_items ADD COLUMN retry_count INTEGER DEFAULT 0")
     await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_published_at ON news_items(published_at)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_news_items_edition_date "
+        "ON news_items(post_type, (COALESCE(published_at, '')), news_id) "
+        "WHERE processing_status = 'published' AND analysis_json IS NOT NULL"
+    )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_status ON news_items(processing_status, last_seen_at)")
     await db.execute("""
         CREATE TABLE IF NOT EXISTS bot_stats (
@@ -822,11 +827,13 @@ async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
 
 
 @failover.operation("news_items", write=False)
-async def get_news_page(limit: int = 50, before: tuple[str, str] | None = None):
-    return await _read_news_page(limit, before=before)
+async def get_news_page(
+    limit: int = 50, before: tuple[str, str] | None = None, *, edition: str | None = None,
+):
+    return await _read_news_page(limit, before=before, edition=edition)
 
 
-async def _read_news_page(limit, *, before=None, hours=None):
+async def _read_news_page(limit, *, before=None, hours=None, edition=None):
     """Page the published archive by publication date and immutable news ID."""
     import json
     import re
@@ -836,6 +843,11 @@ async def _read_news_page(limit, *, before=None, hours=None):
     sort_date = "COALESCE(published_at, '')"
     conditions = ["processing_status = 'published'", "analysis_json IS NOT NULL"]
     parameters = []
+    if edition is not None:
+        conditions.append("post_type = ?")
+        parameters.append(edition)
+        if edition != "BREAKING":
+            conditions.append("substr(news_id, 1, 7) = 'digest:'")
     if hours is not None:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=max(1, min(int(hours), 24 * 14)))).replace(microsecond=0)
         conditions.append(f"(published_at >= ? OR ({sort_date} = '' AND first_seen_at >= ?))")
