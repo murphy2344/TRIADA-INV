@@ -252,6 +252,19 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
         return jsonify({"ok": True, **result})
 
+    @app.get("/api/miniapp/public-editions")
+    def miniapp_public_editions():
+        try:
+            _verified_user(bot_token)
+            from modules import public_editions
+            editions = asyncio.run(public_editions.latest())
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except Exception as exc:
+            logger.warning("Public editions unavailable: %s", type(exc).__name__)
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "editions": editions})
+
     @app.get("/api/miniapp/analytics")
     def miniapp_analytics():
         try:
