@@ -828,7 +828,12 @@ def get_sparkline_data(ticker_raw: str, period: str = "5d", *, interval: str = "
             return None
         values = [float(v) for v in close.values]
         pct = (values[-1] - values[0]) / values[0] * 100
-        return {"ticker": ticker, "values": values, "last": values[-1], "change_pct": pct}
+        last_bar = close.index[-1]
+        observed_at = last_bar.date().isoformat() if interval in {"1d", "1wk"} else last_bar.isoformat()
+        return {
+            "ticker": ticker, "values": values, "last": values[-1], "change_pct": pct,
+            "observed_at": observed_at,
+        }
     except Exception as e:
         logger.error(f"get_sparkline_data error ({ticker}): {e}")
         return None

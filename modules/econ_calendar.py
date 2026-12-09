@@ -63,7 +63,7 @@ def fetch_upcoming(days_ahead: int = 14) -> list[dict]:
                     results.append({"name": name, "date": date_obj})
                     break  # только ближайшая дата по этому релизу
         except Exception as e:
-            logger.error(f"FRED fetch error (release_id={release_id}): {e}")
+            logger.warning("FRED fetch error (release_id=%s): %s", release_id, type(e).__name__)
             continue
 
     results.sort(key=lambda x: x["date"])

@@ -263,6 +263,25 @@ class MiniAppAuthTests(unittest.TestCase):
             self.assertIsNone(result["change_pct"])
             self.assertEqual(result["history"], [])
 
+    def test_terminal_and_discovery_require_telegram_auth(self):
+        client = self.app().test_client()
+        search = "/api/miniapp/instruments?q=ASML&category=stocks"
+        terminal = "/api/miniapp/terminal/reports/ASML"
+        self.assertEqual(client.get(search).status_code, 401)
+        self.assertEqual(client.get(terminal).status_code, 401)
+        with (
+            patch("modules.miniapp_auth.time.time", return_value=NOW),
+            patch("modules.miniapp_terminal.search_symbols", return_value=[{"symbol": "ASML"}]) as find,
+            patch("modules.miniapp_terminal.research", return_value={"earnings": []}) as report,
+        ):
+            headers = {"X-Telegram-Init-Data": signed_init_data()}
+            self.assertEqual(client.get(search, headers=headers).get_json()["instruments"], [{"symbol": "ASML"}])
+            self.assertEqual(client.get(terminal, headers=headers).get_json()["earnings"], [])
+            self.assertEqual(client.get("/api/miniapp/terminal/invalid/ASML", headers=headers).status_code, 404)
+            self.assertEqual(client.get("/api/miniapp/instruments?q=X", headers=headers).status_code, 400)
+            find.assert_called_once_with("ASML", "stocks")
+            report.assert_called_once_with("ASML", "reports")
+
     def test_watchlist_update_uses_signed_user(self):
         from unittest.mock import AsyncMock
 

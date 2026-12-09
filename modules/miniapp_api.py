@@ -17,7 +17,7 @@ from modules.miniapp_auth import (
     public_user,
     validate_telegram_init_data,
 )
-from modules import miniapp_market, storage
+from modules import miniapp_market, miniapp_terminal, storage
 
 
 logger = logging.getLogger(__name__)
@@ -115,6 +115,41 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
         logger.info("Mini App market response quotes=%d", len(data))
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "quotes": data}), 200
+
+    @app.get("/api/miniapp/instruments")
+    def miniapp_instruments():
+        try:
+            _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        query = " ".join(request.args.get("q", "")[:61].split())
+        category = request.args.get("category", "")
+        if not 2 <= len(query) <= 60 or category not in {"", *miniapp_terminal._KINDS.values()}:
+            return jsonify({"ok": False, "error": "invalid_search"}), 400
+        try:
+            results = miniapp_terminal.search_symbols(query, category)
+        except Exception as exc:
+            logger.warning("Mini App instrument search unavailable: %s", type(exc).__name__)
+            return jsonify({"ok": False, "error": "search_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, "instruments": results})
+
+    @app.get("/api/miniapp/terminal/<section>/<ticker>")
+    def miniapp_terminal_section(section: str, ticker: str):
+        try:
+            _verified_user(bot_token)
+            symbol = miniapp_market.normalize_ticker(ticker)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_ticker"}), 400
+        if section not in {"context", "technical", "reports", "peers", "analysts", "calendar"}:
+            return jsonify({"ok": False, "error": "unknown_section"}), 404
+        try:
+            data = miniapp_terminal.research("MARKET" if section == "calendar" else symbol, section)
+        except Exception as exc:
+            logger.warning("Mini App terminal section %s unavailable: %s", section, type(exc).__name__)
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({"ok": True, **data})
 
     @app.get("/api/miniapp/asset/<path:ticker>")
     def miniapp_asset(ticker: str):
