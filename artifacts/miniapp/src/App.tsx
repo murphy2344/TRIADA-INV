@@ -1,3 +1,4 @@
+import { PublicEditions } from "./PublicEditions";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -716,7 +717,7 @@ function App() {
           </>}</div>)}
         {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} initData={initData} onSelect={selectAsset}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
-        {screen === "analytics" && <AnalyticsScreen sectors={sectors} loading={analyticsLoading} onSelect={selectAsset}/>}
+        {screen === "analytics" && <><AnalyticsScreen sectors={sectors} loading={analyticsLoading} onSelect={selectAsset}/><PublicEditions initData={initData} preview={preview}/></>}
         {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={trackRecord}/>}
       </main>

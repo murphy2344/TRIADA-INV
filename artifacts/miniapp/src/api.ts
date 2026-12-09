@@ -310,3 +310,8 @@ export async function getPortfolioValuation(initData: string, signal: AbortSigna
   } while (positions.length < total);
   return { positions, total };
 }
+
+export type PublicEdition = { kind: string; title: string; body: string | null; published_at: string | null };
+export function getPublicEditions(initData: string, signal: AbortSignal) {
+  return apiRequest<{ editions: PublicEdition[] }>("/api/miniapp/public-editions", initData, { signal });
+}
