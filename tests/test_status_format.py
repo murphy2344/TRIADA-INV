@@ -5,13 +5,13 @@ from modules.status_format import storage_changes, startup_status
 class StatusFormatTests(unittest.TestCase):
     def test_initial_healthy_summary(self):
         message = storage_changes({}, {"user_portfolios": "primary", "postgres": "primary"}, {"primary": "основная БД"})
-        self.assertIn("2 компонентов", message)
+        self.assertIn("2 компонента", message)
         self.assertNotIn("user_portfolios", message)
         self.assertNotIn("Портфели", message)
 
     def test_degraded_storage_names_are_visible(self):
         message = storage_changes({"user_portfolios": "primary"}, {"user_portfolios": "reserve"}, {"reserve": "резерв Redis"})
-        self.assertIn("! Резерв Redis", message)
+        self.assertIn("! резерв Redis", message)
         self.assertIn("Портфели", message)
 
     def test_startup_warning_and_escaping(self):
