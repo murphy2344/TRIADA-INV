@@ -26,7 +26,8 @@ def storage_changes(previous, observed, labels):
             lines.append(f"✓ {label.capitalize()} · {len(names)} компонентов")
         else:
             lines.append(f"! {label.capitalize()} · {len(names)} компонентов")
-        lines.append(" · ".join(names))
+        if mode != "primary" or previous:
+            lines.append(" · ".join(names))
     return "\n".join(lines)
 
 def startup_status(*, timestamp, db_label, db_ok, redis_ok, redis_configured,
@@ -62,7 +63,7 @@ def startup_status(*, timestamp, db_label, db_ok, redis_ok, redis_configured,
         "13F / SEC · Пн 10:00 МСК",
         "",
         "<b>Интеграции</b>",
-        "AI · " + " → ".join(escape(model) for model in ai_models),
+        "AI (конфигурация) · " + " → ".join(escape(model) for model in ai_models),
         "Новости · RSS / Google CSE / Wikimedia",
         "Медиа · Pexels / Pixabay; графики · Finviz / yfinance",
         "<i>Внешние API не проверялись при запуске.</i>",
