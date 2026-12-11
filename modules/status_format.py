@@ -22,10 +22,10 @@ def storage_changes(previous, observed, labels):
     for mode, names in groups.items():
         label = labels.get(mode, mode)
         lines.append("")
-        if mode == "primary":
-            lines.append(f"✓ {label.capitalize()} · {len(names)} компонентов")
-        else:
-            lines.append(f"! {label.capitalize()} · {len(names)} компонентов")
+        count = len(names)
+        noun = "компонент" if count % 10 == 1 and count % 100 != 11 else ("компонента" if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14 else "компонентов")
+        mark = "✓" if mode == "primary" else "!"
+        lines.append(f"{mark} {label} · {count} {noun}")
         if mode != "primary" or previous:
             lines.append(" · ".join(names))
     return "\n".join(lines)
