@@ -487,8 +487,8 @@ async def monitor(initialize, notify):
         if modes != previous:
             try:
                 observed = dict(modes)
-                changed = [f"{k} — {MODE_LABELS[v]}" for k, v in observed.items() if previous.get(k) != v]
-                await notify("Хранилище TRIADA · " + ", ".join(changed))
+                from modules.status_format import storage_changes
+                await notify(storage_changes(previous, observed, MODE_LABELS))
                 previous = observed
             except Exception as exc:
                 log.warning("Storage notification failed: %s", type(exc).__name__)

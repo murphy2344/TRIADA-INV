@@ -14,6 +14,7 @@ from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandle
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
 from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands, miniapp_menu
+from modules.status_format import startup_status
 from modules.miniapp_api import register_miniapp_routes
 from modules.scheduler import build_scheduler
 from modules.telegram_sender import notify_admin
@@ -1119,30 +1120,12 @@ async def main():
                if not dedup.USE_REDIS else
                "🔴 Upstash Redis — проверка не пройдена")
           )
-          overall = "🟡 ЗАПУСК · ИДЁТ ПРОВЕРКА" if (sqlite_ok and (redis_ok or not dedup.USE_REDIS) and topics_ok) else "🟠 ЗАПУСК С ПРЕДУПРЕЖДЕНИЯМИ"
-          timestamp = datetime.now(MSK).strftime('%d.%m.%Y %H:%M:%S')
-          msg = (
-              f"◢ <b>TRIADA INVESTING</b>\n"
-              f"<code>SYSTEM START</code> · <i>{timestamp} МСК</i>\n\n"
-              f"<b>{overall}</b>\n\n"
-              f"<b>ИНФРАСТРУКТУРА</b>\n"
-              f"{db_status}\n"
-              f"{redis_status}\n"
-              f"{'🟢' if topics_ok else '🟠'} Форум-темы — <b>{len(topic_ids)}/{len(forum_topics.TOPIC_NAMES)}</b>\n"
-              f"🟡 Планировщик — проверка запуска…\n\n"
-              f"<b>АВТОМАТИЗАЦИЯ</b>\n"
-              f"• RSI / SMA — почасовое расписание · /alerts\n"
-              f"• Track Record — проверка результатов каждый час\n"
-              f"• Telegram-мониторинг — каждые 5 мин, если настроен TG_*\n\n"
-              f"<b>ИНТЕГРАЦИИ</b>\n"
-              f"• AI — Groq <code>{GROQ_MODEL}</code> → Gemini <code>{GEMINI_MODEL}</code> → Gemini Lite → Groq резерв\n"
-              f"• Новости — RSS · Wikimedia · Google CSE · Pexels / Pixabay\n"
-              f"• Графики — Finviz / yfinance · изображения — assets/stubs/\n"
-              f"🟡 Внешние API — конфигурация указана, доступность отдельно не проверена\n\n"
-              f"<b>ЗАДАЧИ ПО РАСПИСАНИЮ</b>\n"
-              f"• COT / CFTC — Пт, 23:00 МСК · /cot\n"
-              f"• 13F / SEC EDGAR — Пн, 10:00 МСК · /13f\n\n"
-              f"<i>Обновление статуса после запуска планировщика…</i>"
+          msg = startup_status(
+              timestamp=datetime.now(MSK).strftime('%d.%m.%Y %H:%M:%S'),
+              db_label=db_label, db_ok=sqlite_ok, redis_ok=redis_ok,
+              redis_configured=dedup.USE_REDIS, topics=len(topic_ids),
+              topics_total=len(forum_topics.TOPIC_NAMES), jobs=0, scheduler_ok=None,
+              ai_models=(GROQ_MODEL, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, "Groq"),
           )
           startup_message = await application.bot.send_message(
               chat_id=admin_id, text=msg, parse_mode="HTML", disable_web_page_preview=True
@@ -1171,36 +1154,14 @@ async def main():
           scheduler_ok = bool(scheduler.running and jobs)
           topics_final_ok = len(topic_ids) == len(forum_topics.TOPIC_NAMES)
 
-          db_mark = "🟢" if db_final_ok else "🔴"
-          redis_mark = "🟢" if redis_final_ok else ("🟡" if not dedup.USE_REDIS else "🔴")
-          topics_mark = "🟢" if topics_final_ok else "🟠"
-          scheduler_mark = "🟢" if scheduler_ok else "🔴"
-          final_overall = (
-              "🟢 СИСТЕМА ЗАПУЩЕНА" if db_final_ok and (redis_final_ok or not dedup.USE_REDIS)
-              and topics_final_ok and scheduler_ok else "🟠 СИСТЕМА ЗАПУЩЕНА С ПРЕДУПРЕЖДЕНИЯМИ"
-          )
-          final_msg = (
-              f"◢ <b>TRIADA INVESTING</b>\n"
-              f"<code>SYSTEM STATUS</code> · <i>{datetime.now(MSK).strftime('%d.%m.%Y %H:%M:%S')} МСК</i>\n\n"
-              f"<b>{final_overall}</b>\n\n"
-              f"<b>ИНФРАСТРУКТУРА</b>\n"
-              f"{db_mark} {db_label} — {'подключение и запрос OK' if db_final_ok else 'ОШИБКА подключения / запроса'}\n"
-              f"{redis_mark} Upstash Redis — {'подключение OK' if redis_final_ok else ('не настроен, fallback активен' if not dedup.USE_REDIS else 'ОШИБКА проверки')}\n"
-              f"{topics_mark} Форум-темы — <b>{len(topic_ids)}/{len(forum_topics.TOPIC_NAMES)}</b>\n"
-              f"{scheduler_mark} Планировщик — {'активен · ' + str(len(jobs)) + ' задач' if scheduler_ok else 'НЕ ЗАПУЩЕН'}\n\n"
-              f"<b>АВТОМАТИЗАЦИЯ</b>\n"
-              f"• RSI / SMA — почасовое расписание · /alerts\n"
-              f"• Track Record — проверка результатов каждый час\n"
-              f"• Telegram-мониторинг — каждые 5 мин, если настроен TG_*\n\n"
-              f"<b>ИНТЕГРАЦИИ</b>\n"
-              f"• AI — <code>{GEMINI_MODEL}</code> → <code>{GEMINI_FALLBACK_MODEL}</code> → Groq\n"
-              f"• Новости — RSS · Wikimedia · Google CSE · Pexels / Pixabay\n"
-              f"• Графики — Finviz / yfinance · изображения — assets/stubs/\n"
-              f"🟡 Внешние API — не вызывались в рамках startup-check\n\n"
-              f"<b>ЗАДАЧИ ПО РАСПИСАНИЮ</b>\n"
-              f"• COT / CFTC — Пт, 23:00 МСК · /cot\n"
-              f"• 13F / SEC EDGAR — Пн, 10:00 МСК · /13f\n\n"
-              f"<i>OK = проверено сейчас · 🟡 = настроено / не проверено · 🔴 = проверка не пройдена</i>"
+          if db_compat.is_postgres() and failover.enabled():
+              db_label = "Хранилище (" + failover.MODE_LABELS.get(failover.modes.get("bot_stats"), "проверка") + ")"
+          final_msg = startup_status(
+              timestamp=datetime.now(MSK).strftime('%d.%m.%Y %H:%M:%S'),
+              db_label=db_label, db_ok=db_final_ok, redis_ok=redis_final_ok,
+              redis_configured=dedup.USE_REDIS, topics=len(topic_ids),
+              topics_total=len(forum_topics.TOPIC_NAMES), jobs=len(jobs), scheduler_ok=scheduler_ok,
+              ai_models=(GROQ_MODEL, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, "Groq"),
           )
           try:
               await startup_message.edit_text(
