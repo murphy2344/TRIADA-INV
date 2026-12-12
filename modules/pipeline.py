@@ -8,6 +8,7 @@ from modules import news_sources, ai_analyzer, charting, media, formatter, minia
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
 from modules.group_editions import EDITIONS
+from modules import news_updates
 
 logger = logging.getLogger(__name__)
 MSK = pytz.timezone("Europe/Moscow")
@@ -85,6 +86,8 @@ async def _archive_news_items(items: list[dict]) -> bool:
         return True
     try:
         await storage.archive_news_items(items)
+        if any(item.get("publication") for item in items):
+            news_updates.published()
         return True
     except Exception:
         logger.exception("NEWS_ARCHIVE_FAILED items=%d", len(items))
@@ -96,6 +99,8 @@ async def _set_news_state(news_id: str, status: str, analysis: dict | None = Non
         return
     try:
         await storage.update_news_processing(news_id, status, analysis=analysis, post_type=post_type)
+        if status == "published" and post_type == "BREAKING":
+            news_updates.published()
     except Exception:
         logger.exception("NEWS_PROCESSING_STATE_FAILED news_id=%s status=%s", news_id, status)
 

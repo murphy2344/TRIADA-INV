@@ -427,12 +427,15 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
         ? analysis.edition_links.filter((link): link is string => typeof link === "string" && /^https?:\/\//i.test(link))
         : [];
       const sourceUrl = /^https?:\/\//i.test(story.url) ? story.url : "";
+      const displayTime = story.delivered_at ?? story.published_at;
       return <article className="event-card" key={story.id}>
         <div className="news-meta">
           <span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>
             {impact === "high" ? "Высокое влияние" : impact === "medium" ? "Среднее влияние" : edition ? "Публикация группы" : "Новость"}
           </span>
-          <time dateTime={story.published_at ?? undefined}>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "Время неизвестно"}</time>
+          <time dateTime={displayTime || undefined} title={story.delivered_at ? "Публикация TRIADA" : undefined}>
+            {displayTime ? new Date(displayTime).toLocaleString("ru-RU") : "Время неизвестно"}
+          </time>
         </div>
         <h2>{story.title}</h2><p className={edition ? "edition-summary" : undefined}>{edition ? cleanEditionSummary(story.summary) : story.summary}</p>
         <div className="ticker-row">{related.slice(0, 5).map(symbol =>

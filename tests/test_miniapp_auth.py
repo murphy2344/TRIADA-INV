@@ -330,6 +330,20 @@ class MiniAppAuthTests(unittest.TestCase):
         self.assertEqual(track_response.status_code, 200)
         self.assertEqual(track_response.get_json()["records"][0]["id"], 7)
 
+    def test_live_news_reconnect_and_revision_validation(self):
+        from modules import news_updates
+        headers = {"X-Telegram-Init-Data": signed_init_data()}
+        client = self.app().test_client()
+        path = "/api/miniapp/news/updates"
+        with patch("modules.miniapp_auth.time.time", return_value=NOW):
+            self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(client.get(f"{path}?since=invalid", headers=headers).status_code, 400)
+            initial = client.get(path, headers=headers).get_json()["revision"]
+            news_updates.published()
+            result = client.get(path, headers=headers, query_string={"since": initial}).get_json()
+        self.assertTrue(result["changed"])
+        self.assertNotEqual(result["revision"], initial)
+
     def test_group_editions_require_auth_and_only_return_allowed_editions(self):
         async def news(**kwargs):
             edition = kwargs["edition"]

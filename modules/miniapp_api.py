@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -19,7 +20,7 @@ from modules.miniapp_auth import (
     public_user,
     validate_telegram_init_data,
 )
-from modules import miniapp_market, miniapp_terminal, public_editions, storage
+from modules import miniapp_market, miniapp_terminal, news_updates, public_editions, storage
 from modules.group_editions import EDITIONS
 
 
@@ -201,13 +202,35 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             before = _news_cursor(request.args.get("before", ""))
         except (ValueError, UnicodeError):
             return jsonify({"ok": False, "error": "invalid_news_cursor"}), 400
+        by_delivery = request.args.get("order") == "delivered"
+        feed_revision = news_updates.revision()
+        if by_delivery and before:
+            try:
+                datetime.fromisoformat(before[0])
+            except ValueError:
+                return jsonify({"ok": False, "error": "invalid_news_cursor"}), 400
         try:
-            stories, next_position = asyncio.run(storage.get_news_page(limit=50, before=before))
+            stories, next_position = asyncio.run(storage.get_news_page(limit=50, before=before, by_delivery=by_delivery))
         except Exception:
             logger.exception("Mini App news archive read failed")
             return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories,
-                        "next_cursor": _encode_news_cursor(next_position)}), 200
+                        "next_cursor": _encode_news_cursor(next_position), "revision": feed_revision}), 200
+
+    @app.get("/api/miniapp/news/updates")
+    def miniapp_news_updates():
+        try:
+            _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        since = request.args.get("since", "")
+        if since and not re.fullmatch(r"[a-f0-9]{32}:[0-9]{1,16}", since):
+            return jsonify({"ok": False, "error": "invalid_news_revision"}), 400
+        try:
+            revision = news_updates.wait_for_update(since)
+        except news_updates.NewsUpdatesBusy:
+            return jsonify({"ok": False, "error": "news_updates_busy"}), 503
+        return jsonify({"ok": True, "revision": revision, "changed": revision != since})
 
     @app.get("/api/miniapp/group-editions")
     def miniapp_group_editions():

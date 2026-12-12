@@ -252,6 +252,19 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await storage.is_published("recent-item"))
             self.assertFalse(await storage.is_published("old-item"))
 
+    async def test_news_delivery_cursor_on_postgres(self):
+        for day in ("10", "11"):
+            await storage.archive_news_items([{
+                "id": f"digest:HOURLY:{day}", "title": "Новости",
+                "published_at": f"2026-12-{day}T08:00:00+00:00",
+                "publication": {"headline_ru": "Новости", "edition": "HOURLY"},
+            }])
+        first, cursor = await storage.get_news_page(limit=1, by_delivery=True)
+        second, cursor = await storage.get_news_page(limit=1, before=cursor, by_delivery=True)
+        self.assertEqual([row["id"] for row in first + second], ["digest:HOURLY:11", "digest:HOURLY:10"])
+        self.assertIsNotNone(first[0]["delivered_at"])
+        self.assertIsNone(cursor)
+
     async def test_news_checkpoint_excludes_completed_analysis(self):
         await storage.archive_news_items([
             {"id": "pending-item", "title": "pending"},

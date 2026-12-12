@@ -1,0 +1,26 @@
+import asyncio
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from modules import news_updates, pipeline
+
+
+class NewsUpdateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_publication_signal_wakes_long_poll_before_heartbeat(self):
+        revision = news_updates.revision()
+        listener = asyncio.create_task(asyncio.to_thread(news_updates.wait_for_update, revision))
+        await asyncio.sleep(.025)
+        self.assertFalse(listener.done())
+        news_updates.published()
+        updated = await asyncio.wait_for(listener, timeout=.5)
+        self.assertNotEqual(updated, revision)
+        self.assertEqual(news_updates.wait_for_update(updated, timeout=0), updated)
+
+    async def test_prepare_does_not_notify_before_confirmed_archive(self):
+        with patch.object(pipeline.storage, "update_news_processing", new_callable=AsyncMock) as store:
+            initial = news_updates.revision()
+            await pipeline._set_news_state("story", "ready_to_publish", post_type="BREAKING")
+            self.assertEqual(news_updates.revision(), initial)
+            await pipeline._set_news_state("story", "published", post_type="BREAKING")
+            self.assertNotEqual(news_updates.revision(), initial)
+            store.assert_awaited_with("story", "published", analysis=None, post_type="BREAKING")

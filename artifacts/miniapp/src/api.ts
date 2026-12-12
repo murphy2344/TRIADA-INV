@@ -96,6 +96,7 @@ export interface NewsStory {
   url: string;
   summary: string;
   published_at: string;
+  delivered_at?: string;
   source_count: number;
   status: string;
   analysis?: Record<string, unknown> | null;
@@ -233,8 +234,17 @@ export async function getAsset(initData: string, ticker: string, period = "1mo",
 }
 
 export function getNews(initData: string, signal?: AbortSignal, before?: string) {
-  const params = before ? `?before=${encodeURIComponent(before)}` : "";
-  return apiRequest<{ as_of: string; stories: NewsStory[]; next_cursor?: string | null }>(`/api/miniapp/news${params}`, initData, { signal });
+  const params = new URLSearchParams({ order: "delivered" });
+  if (before) params.set("before", before);
+  return apiRequest<{ as_of: string; stories: NewsStory[]; next_cursor?: string | null; revision?: string }>(
+    `/api/miniapp/news?${params}`, initData, { signal },
+  );
+}
+
+export function waitForNews(initData: string, since: string, signal: AbortSignal) {
+  return apiRequest<{ revision: string; changed: boolean }>(
+    `/api/miniapp/news/updates?since=${encodeURIComponent(since)}`, initData, { signal },
+  );
 }
 
 export interface GroupEdition {

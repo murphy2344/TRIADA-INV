@@ -247,3 +247,16 @@ deliveries, administrative notices and operational monitoring stay outside the
 public archive. The current bot's market coverage is global. Existing news and digest rows remain readable. The latest editions already
 stored by the previous release remain visible until newer archive rows arrive. Editions absent from the archive appear after
 the bot next delivers them. Existing Telegram history is not imported.
+
+### Live news delivery
+
+The authenticated Mini App feed is sorted by the time TRIADA archived a
+published item. The original source publication date is kept separately. A
+publication advances an in-process revision after its archive write, waking
+active Mini App long polls. The client reloads the feed on a revision change
+and reconciles periodically across process restarts. Waits are bounded to 20
+seconds and 16 concurrent connections; if live waits are unavailable, the
+client refreshes on its retry interval. Hidden tabs stop waiting.
+
+RSS collection and the editorial pipeline still precede publication, and
+breaking-news processing now considers the newest queued sources first.

@@ -80,6 +80,11 @@ async def init_sqlite_schema(db):
         "WHERE processing_status = 'published' AND analysis_json IS NOT NULL"
     )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_news_items_status ON news_items(processing_status, last_seen_at)")
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_news_items_feed_order "
+        "ON news_items((COALESCE(processed_at, first_seen_at)), news_id) "
+        "WHERE processing_status = 'published' AND analysis_json IS NOT NULL"
+    )
     await db.execute("""
         CREATE TABLE IF NOT EXISTS bot_stats (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -759,7 +764,7 @@ async def update_news_processing(
 
 @failover.operation("news_items", write=False)
 async def get_pending_news(limit: int = 100) -> list[dict]:
-    """Return collected news awaiting AI processing, oldest queued market events first."""
+    """Return collected news awaiting AI processing, newest sourced market events first."""
     import json
     from datetime import datetime, timedelta, timezone
     safe_limit = max(1, min(int(limit), 500))
@@ -792,8 +797,8 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
               AND (published_at IS NULL OR published_at = '' OR published_at >= ?)
             ORDER BY
                 CASE WHEN published_at IS NULL OR published_at = '' THEN 1 ELSE 0 END,
-                published_at ASC,
-                first_seen_at ASC
+                published_at DESC,
+                first_seen_at DESC
             LIMIT ?
             """,
             (*retry_params, cutoff, safe_limit),
@@ -829,18 +834,19 @@ async def get_recent_news(limit: int = 50, hours: int = 72) -> list[dict]:
 @failover.operation("news_items", write=False)
 async def get_news_page(
     limit: int = 50, before: tuple[str, str] | None = None, *, edition: str | None = None,
+    by_delivery: bool = False,
 ):
-    return await _read_news_page(limit, before=before, edition=edition)
+    return await _read_news_page(limit, before=before, edition=edition, by_delivery=by_delivery)
 
 
-async def _read_news_page(limit, *, before=None, hours=None, edition=None):
+async def _read_news_page(limit, *, before=None, hours=None, edition=None, by_delivery=False):
     """Page the published archive by publication date and immutable news ID."""
     import json
     import re
     from datetime import datetime, timedelta, timezone
 
     limit = max(1, min(int(limit), 100))
-    sort_date = "COALESCE(published_at, '')"
+    sort_date = "COALESCE(processed_at, first_seen_at)" if by_delivery else "COALESCE(published_at, '')"
     conditions = ["processing_status = 'published'", "analysis_json IS NOT NULL"]
     parameters = []
     if edition is not None:
@@ -856,11 +862,12 @@ async def _read_news_page(limit, *, before=None, hours=None, edition=None):
         conditions.append(f"({sort_date} < ? OR ({sort_date} = ? AND news_id < ?))")
         parameters.extend((before[0], before[0], before[1]))
 
+    delivery_column = ", COALESCE(processed_at, first_seen_at)" if by_delivery else ""
     scan_limit = limit * 3
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
-            "SELECT news_id, source, url, published_at, source_count, analysis_json, processing_status "
-            f"FROM news_items WHERE {' AND '.join(conditions)} "
+            "SELECT news_id, source, url, published_at, source_count, analysis_json, processing_status"
+            f"{delivery_column} FROM news_items WHERE {' AND '.join(conditions)} "
             f"ORDER BY {sort_date} DESC, news_id DESC LIMIT ?",
             (*parameters, scan_limit + 1),
         ) as cursor:
@@ -869,8 +876,9 @@ async def _read_news_page(limit, *, before=None, hours=None, edition=None):
     result = []
     position = None
     for index, row in enumerate(rows[:scan_limit], 1):
-        news_id, source, url, published_at, source_count, raw_analysis, status = row
-        position = (str(published_at or ""), str(news_id)) if index < len(rows) else None
+        news_id, source, url, published_at, source_count, raw_analysis, status = row[:7]
+        ordered_at = row[7] if by_delivery else published_at
+        position = (str(ordered_at or ""), str(news_id)) if index < len(rows) else None
         try:
             analysis = json.loads(raw_analysis)
         except (TypeError, ValueError):
@@ -890,6 +898,9 @@ async def _read_news_page(limit, *, before=None, hours=None, edition=None):
             "published_at": str(published_at or ""), "source_count": int(source_count or 1),
             "analysis": analysis, "status": status,
         })
+        if by_delivery and ordered_at:
+            delivered = datetime.fromisoformat(str(ordered_at))
+            result[-1]["delivered_at"] = (delivered if delivered.tzinfo else delivered.replace(tzinfo=timezone.utc)).isoformat()
         if len(result) == limit:
             break
     return result, position
