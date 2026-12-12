@@ -97,6 +97,29 @@ class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ids, sorted(set(ids), reverse=True))
         self.assertIsNone(cursor)
 
+    async def test_live_feed_orders_and_pages_by_delivery_not_source_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(storage, "DB_PATH", str(Path(directory) / "news.db")), \
+                    patch.object(storage.db_compat, "DATABASE_URL", ""):
+                async with storage.db_compat.connect(storage.DB_PATH) as db:
+                    await storage.init_sqlite_schema(db)
+                    for identifier, source_time, delivery in [
+                        ("first", "2026-12-10T10:00:00+00:00", "2026-12-11 08:00:00"),
+                        ("second", "2026-12-09T10:00:00+00:00", "2026-12-11 08:10:00"),
+                    ]:
+                        await db.execute(
+                            "INSERT INTO news_items (news_id, title, published_at, processed_at, processing_status, analysis_json) "
+                            "VALUES (?, ?, ?, ?, 'published', ?)",
+                            (identifier, "Рынок", source_time, delivery, '{"title":"Рынок"}'),
+                        )
+                    await db.commit()
+                first, cursor = await storage.get_news_page(limit=1, by_delivery=True)
+                second, cursor = await storage.get_news_page(limit=1, before=cursor, by_delivery=True)
+                self.assertEqual(first[0]["id"], "second")
+                self.assertEqual(first[0]["delivered_at"], "2026-12-11T08:10:00+00:00")
+                self.assertEqual(second[0]["id"], "first")
+                self.assertIsNone(cursor)
+
     async def test_group_filter_and_mutable_pulse_with_sqlite(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(storage, "DB_PATH", str(Path(directory) / "news.db")), \
@@ -167,6 +190,7 @@ class PendingNewsQueueTests(unittest.IsolatedAsyncioTestCase):
                     "Summary", "2026-10-31T12:00:00+00:00", 2, '["Publisher A", "Publisher B"]', 1, None)]
         with patch.object(storage.db_compat, "connect", return_value=db):
             items = await storage.get_pending_news(limit=25)
+        self.assertIn("published_at DESC", db.statements[0][0])
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["id"], "news-2")
         self.assertEqual(items[0]["source_count"], 2)

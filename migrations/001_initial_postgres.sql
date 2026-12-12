@@ -96,6 +96,9 @@ CREATE INDEX IF NOT EXISTS idx_news_items_published_at ON news_items(published_a
 CREATE INDEX IF NOT EXISTS idx_news_items_edition_date
     ON news_items(post_type, (COALESCE(published_at, '')), news_id)
     WHERE processing_status = 'published' AND analysis_json IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_news_items_feed_order
+    ON news_items((COALESCE(processed_at, first_seen_at)), news_id)
+    WHERE processing_status = 'published' AND analysis_json IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_news_items_status ON news_items(processing_status, last_seen_at);
 
 ALTER TABLE news_items ADD COLUMN IF NOT EXISTS source_count INTEGER DEFAULT 1;

@@ -34,37 +34,41 @@ def startup_status(*, timestamp, db_label, db_ok, redis_ok, redis_configured,
                    topics, topics_total, jobs, scheduler_ok, ai_models):
     starting = scheduler_ok is None
     healthy = db_ok and (redis_ok or not redis_configured) and topics == topics_total
-    warning = not healthy or scheduler_ok is False
-    state = ("Запуск с предупреждениями" if warning else "Идёт запуск") if starting else (
-        "Есть предупреждения" if warning else "Инфраструктура готова")
-    def row(label, value, mark):
+    if not healthy or scheduler_ok is False:
+        state = "Запуск с предупреждениями" if starting else "Требуется внимание"
+    else:
+        state = "Система запускается" if starting else "Система готова"
+
+    def check(label, value, ok):
+        mark = "✓" if ok is True else "!" if ok is False else "–"
         return f"{mark} {escape(label)} · <b>{escape(value)}</b>"
+
+    details = [
+        "<b>Расписание и интеграции</b>",
+        "RSI / SMA и Track Record · каждый час",
+        "Мониторинг Telegram · каждые 5 мин, если настроен",
+        "COT / CFTC · пятница, 23:00 МСК",
+        "13F / SEC · понедельник, 10:00 МСК",
+        "",
+        "Модели AI · " + " → ".join(escape(model) for model in ai_models),
+        "Новости · RSS / Google CSE / Wikimedia",
+        "Медиа · Pexels / Pixabay",
+        "Графики · Finviz / yfinance",
+        "",
+        "<i>Статус внешних API при запуске неизвестен.</i>",
+    ]
     return "\n".join([
         "◢ <b>TRIADA INVESTING</b>",
-        f"<i>System status · {escape(timestamp)} МСК</i>",
+        f"<i>{escape(timestamp)} МСК</i>",
         "",
         f"<b>{state}</b>",
+        "<blockquote>" + "\n".join([
+            check(db_label, "На связи" if db_ok else "Ошибка проверки", db_ok),
+            check("Upstash Redis", "На связи" if redis_ok else ("Ошибка проверки" if redis_configured else "Не настроен"),
+                  redis_ok if redis_configured or redis_ok else None),
+            check("Темы форума", f"{topics} из {topics_total}", topics == topics_total),
+            check("Планировщик", "Проверка" if starting else (f"{jobs} активных" if scheduler_ok else "Не запущен"), scheduler_ok),
+        ]) + "</blockquote>",
         "",
-        "<b>Инфраструктура</b>",
-        row(db_label, "OK" if db_ok else "Ошибка проверки", "✓" if db_ok else "!"),
-        row("Upstash Redis", "OK" if redis_ok else ("Не настроен" if not redis_configured else "Ошибка проверки"),
-            "✓" if redis_ok else ("—" if not redis_configured else "!")),
-        row("Темы форума", f"{topics}/{topics_total}", "✓" if topics == topics_total else "!"),
-        row("Планировщик", "Проверка" if starting else (f"{jobs} задач" if scheduler_ok else "Не запущен"),
-            "—" if starting else ("✓" if scheduler_ok else "!")),
-        "",
-        "<b>Автоматизация</b>",
-        "RSI / SMA · каждый час",
-        "Track Record · каждый час",
-        "Telegram · 5 мин, если настроен",
-        "",
-        "<b>Расписание</b>",
-        "COT / CFTC · Пт 23:00 МСК",
-        "13F / SEC · Пн 10:00 МСК",
-        "",
-        "<b>Интеграции</b>",
-        "AI (конфигурация) · " + " → ".join(escape(model) for model in ai_models),
-        "Новости · RSS / Google CSE / Wikimedia",
-        "Медиа · Pexels / Pixabay; графики · Finviz / yfinance",
-        "<i>Внешние API не проверялись при запуске.</i>",
+        "<blockquote expandable>" + "\n".join(details) + "</blockquote>",
     ])

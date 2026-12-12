@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getNews, type NewsStory } from "./api";
+import { getNews, waitForNews, type NewsStory } from "./api";
 
 function unique(stories: NewsStory[]) {
   const seen = new Set<string>();
@@ -15,11 +15,16 @@ export function useNews(initData: string, active: boolean, demo: NewsStory[]) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">(demo.length ? "ready" : "loading");
   const [paging, setPaging] = useState<"idle" | "loading" | "error">("idle");
-  const current = useRef({ stories: demo, cursor: null as string | null });
+  const current = useRef({ stories: demo, cursor: null as string | null, revision: "" });
+  const queuedRefresh = useRef(false);
   const inFlight = useRef<AbortController | null>(null);
 
-  const request = useCallback(async (older = false) => {
-    if (!active || inFlight.current || (older && !current.current.cursor)) return;
+  const request = useCallback(async function loadPage(older = false) {
+    if (!active || (older && !current.current.cursor)) return;
+    if (inFlight.current) {
+      if (!older) queuedRefresh.current = true;
+      return;
+    }
     const controller = new AbortController();
     inFlight.current = controller;
     if (older) setPaging("loading");
@@ -35,6 +40,7 @@ export function useNews(initData: string, active: boolean, demo: NewsStory[]) {
         stories: older ? unique([...previous.stories, ...result.stories])
           : overlapsBeginning ? unique([...result.stories, ...previous.stories]) : result.stories,
         cursor: !older && overlapsBeginning ? previous.cursor : result.next_cursor ?? null,
+        revision: older ? previous.revision : result.revision ?? "",
       };
       current.current = next;
       setStories(next.stories);
@@ -47,23 +53,69 @@ export function useNews(initData: string, active: boolean, demo: NewsStory[]) {
         else if (!current.current.stories.length) setStatus("error");
       }
     } finally {
-      if (inFlight.current === controller) inFlight.current = null;
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+        if (queuedRefresh.current) {
+          queuedRefresh.current = false;
+          if (!document.hidden) void loadPage();
+        }
+      }
     }
   }, [active, initData]);
 
   useEffect(() => {
     if (!active) return;
-    void request();
-    const refresh = () => { if (!document.hidden) void request(); };
-    document.addEventListener("visibilitychange", refresh);
-    const interval = window.setInterval(refresh, 30_000);
+    let connection: AbortController | null = null;
+    let retryTimer: number | undefined;
+    const stop = () => {
+      connection?.abort();
+      connection = null;
+      window.clearTimeout(retryTimer);
+    };
+    const start = () => {
+      if (document.hidden || connection) return;
+      const link = new AbortController();
+      connection = link;
+      const follow = async () => {
+        await request();
+        let cursor = current.current.revision;
+        let reconciledAt = Date.now();
+        try {
+          while (!link.signal.aborted) {
+            const update = await waitForNews(initData, cursor, link.signal);
+            if (link.signal.aborted) return;
+            cursor = update.revision;
+            if (update.changed || Date.now() - reconciledAt >= 45_000) {
+              await request();
+              reconciledAt = Date.now();
+            }
+          }
+        } catch {
+          if (!link.signal.aborted) {
+            connection = null;
+            retryTimer = window.setTimeout(start, 12_000);
+          }
+        }
+      };
+      void follow();
+    };
+    const refreshVisible = () => {
+      if (document.hidden) stop();
+      else {
+        window.clearTimeout(retryTimer);
+        start();
+      }
+    };
+    start();
+    document.addEventListener("visibilitychange", refreshVisible);
     return () => {
-      document.removeEventListener("visibilitychange", refresh);
-      window.clearInterval(interval);
+      stop();
+      document.removeEventListener("visibilitychange", refreshVisible);
+      queuedRefresh.current = false;
       inFlight.current?.abort();
       inFlight.current = null;
     };
-  }, [active, request]);
+  }, [active, initData, request]);
 
   return { stories, cursor, status, paging, refresh: request };
 }
