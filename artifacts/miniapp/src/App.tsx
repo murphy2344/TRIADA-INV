@@ -1,4 +1,3 @@
-import { PublicEditions } from "./PublicEditions";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -21,6 +20,7 @@ import {
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
+import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
 import { MarketDirectory } from "./MarketDirectory";
 import { SessionSplash } from "./SessionSplash";
 import { MarketSessions, useExchangeWindows } from "./MarketSessions";
@@ -57,7 +57,7 @@ import {
 } from "./api";
 
 type PrimaryScreen = "home" | "markets" | "news" | "portfolio" | "ai";
-type Screen = PrimaryScreen | "analytics" | "alerts" | "history";
+type Screen = PrimaryScreen | "analytics" | "alerts" | "history" | "group";
 type Tone = "positive" | "negative" | "neutral";
 
 interface MarketQuote {
@@ -85,7 +85,8 @@ const nav: Array<{ id: PrimaryScreen; label: string; icon: typeof Home }> = [
 const screenTitles: Record<Screen, string> = {
   home: "Обзор",
   markets: "Рынки",
-  news: "News Intelligence",
+  news: "Новости",
+  group: "TRIADA · Группа",
   portfolio: "Портфель",
   ai: "AI Lab",
   analytics: "Market Analytics",
@@ -204,8 +205,8 @@ function UpcomingEvent({ initData }: { initData: string }) {
     <time dateTime={event.date}>{new Date(event.date).toLocaleDateString("ru-RU", { timeZone: "UTC", day: "numeric", month: "short" })}</time></div> : null;
 }
 
-function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stories, preview, initData, exchanges, selectAsset }: {
-  open: (screen: Screen) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[];
+function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartLoading, stories, preview, initData, exchanges, selectAsset }: {
+  open: (screen: Screen) => void; openEdition: (edition: string) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[];
   benchmark: AssetDetail | null; chartLoading: boolean; stories: NewsStory[];
   preview: boolean; initData: string; exchanges: ExchangeWindows[]; selectAsset: (ticker: string) => void;
 }) {
@@ -224,6 +225,7 @@ function HomeScreen({ open, overview, liveQuotes, benchmark, chartLoading, stori
       <section className="hero">
         <h1>Рынок сегодня</h1>
         <OverviewMood initData={initData} preview={preview} />
+        <GroupOverview initData={initData} preview={preview} onOpen={openEdition}/>
         {leadStory && <button className="overview-catalyst" onClick={() => open("news")}>
           <span><small>{leadStory.analysis?.impact_level === "high" ? "Важное событие" : "Последняя новость"}</small><b>{leadStory.title}</b></span><ChevronRight size={17} />
         </button>}
@@ -412,7 +414,7 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
       return <article className="event-card" key={story.id}>
         <div className="news-meta">
           <span className={`impact impact--${impact === "high" ? "high" : impact === "medium" ? "medium" : "low"}`}>
-            {impact === "high" ? "Высокое влияние" : impact === "medium" ? "Среднее влияние" : edition ? "Дайджест TRIADA" : "Новость"}
+            {impact === "high" ? "Высокое влияние" : impact === "medium" ? "Среднее влияние" : edition ? "Публикация группы" : "Новость"}
           </span>
           <time dateTime={story.published_at ?? undefined}>{story.published_at ? new Date(story.published_at).toLocaleString("ru-RU") : "Время неизвестно"}</time>
         </div>
@@ -566,6 +568,7 @@ function App() {
   const initData = webApp?.initData ?? "";
   const [target] = useState(() => readLaunchTarget(webApp));
   const [screen, setScreen] = useState<Screen>(() => parseLaunchTarget(target));
+  const [initialEdition, setInitialEdition] = useState("MARKET_PULSE");
   const [alertTicker, setAlertTicker] = useState(() => target?.startsWith("alert_") ? launchAsset(target) : null);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [overview, setOverview] = useState<PersonalOverview | null>(null);
@@ -661,6 +664,10 @@ function App() {
     if (next === "alerts") setAlertTicker(null);
     setScreen(next);
   };
+  const openEdition = (edition: string) => {
+    setInitialEdition(edition);
+    open("group");
+  };
   const selectAsset = (ticker: string) => {
     setAsset(null);
     setAssetPeriod("1d");
@@ -679,7 +686,7 @@ function App() {
     const result = await updateWatchlist(initData, ticker, saved);
     setOverview(current => current ? { ...current, watchlist: update(current.watchlist, result.ticker) } : current);
   };
-  const primary = nav.some(item => item.id === screen) ? screen as PrimaryScreen : null;
+  const primary = screen === "group" ? "news" : nav.some(item => item.id === screen) ? screen as PrimaryScreen : null;
   const name = sessionUser?.first_name;
   const previewAsset: AssetDetail | null = preview ? { symbol: "AAPL", name: "Apple", price: 284.31, change_pct: 1.18, history: [271,274,272,278,281,284.31], exchange: "NASDAQ", currency: "USD", market_cap: 4.23e12, trailing_pe: 38.6, forward_pe: 32.1, fifty_two_week_low: 164, fifty_two_week_high: 288, volume: 48200000, sector: "Technology", industry: "Consumer Electronics", beta: 1.2, recommendation: "buy", target_mean_price: 292 } : null;
   if (previewAsset && assetPeriod === "1d") {
@@ -708,7 +715,7 @@ function App() {
         <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
       </header>
       <main className="content screen-enter" key={screen}>
-        {screen === "home" && <HomeScreen open={open} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
+        {screen === "home" && <HomeScreen open={open} openEdition={openEdition} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
           ? { ...previewAsset, symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717.2, 720, 719.5, 720.7, 722.1, 721.4, 724.36], interval: "5m" }
           : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} initData={initData} exchanges={exchanges} selectAsset={selectAsset}/>}
         {screen === "markets" && <>
@@ -723,13 +730,18 @@ function App() {
             onPeriod={setAssetPeriod} openAlerts={() => { setAlertTicker(selectedTicker); setScreen("alerts"); }}
             initData={initData} preview={preview} onSelect={selectAsset} stories={stories}/>}
         </>}
+        {screen === "news" && <button className="group-entry" onClick={() => openEdition("HOURLY")}>
+          <span>Публикации группы</span><ChevronRight size={17}/>
+        </button>}
+        {screen === "group" && <GroupEditionsScreen initData={initData} initialEdition={initialEdition}
+          preview={preview} selectAsset={selectAsset} returnToNews={() => open("news")}/>}
         {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} exchanges={exchanges} onSelect={selectAsset} cursor={cursor} paging={paging} loadOlder={refresh}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => void refresh()}>Повторить</button>
           </>}</div>)}
         {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} initData={initData} onSelect={selectAsset}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
-        {screen === "analytics" && <><AnalyticsScreen sectors={sectors} loading={analyticsLoading} onSelect={selectAsset}/><PublicEditions initData={initData} preview={preview}/></>}
+        {screen === "analytics" && <><AnalyticsScreen sectors={sectors} loading={analyticsLoading} onSelect={selectAsset}/><button className="group-entry" onClick={() => openEdition("MARKET_SNAPSHOT")}>Публикации группы<ChevronRight size={17}/></button></>}
         {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={trackRecord}/>}
       </main>

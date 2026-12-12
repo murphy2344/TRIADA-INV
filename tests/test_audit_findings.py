@@ -50,8 +50,34 @@ class AuditFindingsTests(unittest.IsolatedAsyncioTestCase):
              patch.object(pipeline.storage, "set_meta", new_callable=AsyncMock) as save, \
              patch.object(pipeline.telegram_sender, "send_photo_text", new_callable=AsyncMock,
                           side_effect=[False, True]) as send, \
+             patch.object(pipeline, "_archive_news_items", new_callable=AsyncMock), \
              patch.object(pipeline, "_topic_kwargs_for_key", return_value={}):
             for _ in range(3):
                 await pipeline.run_exchange_openings(object(), now)
         self.assertEqual(send.await_count, 2)
         save.assert_awaited_once_with("exchange-open:XNYS", opening)
+
+    async def test_group_edition_only_archives_after_delivery(self):
+        with patch.object(pipeline.telegram_sender, "send_text", new_callable=AsyncMock,
+                          side_effect=[False, True]) as send, \
+             patch.object(pipeline, "_archive_news_items", new_callable=AsyncMock) as archive:
+            text = "<b>Отчёт</b> &lt; 10"
+            for delivered in [False, True]:
+                returned = await pipeline._publish_group_edition(None, "COT_REPORT", text, {"chat_id": "test"})
+                self.assertEqual(returned, delivered)
+            self.assertEqual(send.await_count, 2)
+            archive.assert_awaited_once()
+            self.assertEqual(archive.await_args.args[0][0]["summary"], "Отчёт < 10")
+
+    async def test_pulse_uses_same_readings_for_telegram_and_archive(self):
+        with patch.object(pipeline.market_pulse, "_download_quote", return_value={
+            "value": 4.2, "change_pct": None, "observed_date": "2026-12-08",
+        }), patch.object(pipeline.storage, "get_meta", new_callable=AsyncMock, return_value="1"), \
+             patch.object(pipeline.telegram_sender, "update_pinned_message", new_callable=AsyncMock,
+                          return_value="1") as pin, \
+             patch.object(pipeline, "_archive_news_items", new_callable=AsyncMock) as archive:
+            self.assertTrue(await pipeline.update_market_pulse(None))
+            self.assertIn("4.20%", pin.await_args.args[1])
+            row = archive.await_args.args[0][0]
+            self.assertEqual(row["id"], "digest:MARKET_PULSE")
+            self.assertEqual(row["publication"]["edition_details"]["quotes"][4]["value"], 4.2)

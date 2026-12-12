@@ -97,6 +97,31 @@ class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ids, sorted(set(ids), reverse=True))
         self.assertIsNone(cursor)
 
+    async def test_group_filter_and_mutable_pulse_with_sqlite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(storage, "DB_PATH", str(Path(directory) / "news.db")), \
+                    patch.object(storage.db_compat, "DATABASE_URL", ""):
+                async with storage.db_compat.connect(storage.DB_PATH) as db:
+                    await storage.init_sqlite_schema(db)
+                for day in ("01", "02"):
+                    await storage.archive_news_items([{
+                        "id": "digest:MARKET_PULSE", "title": "Пульс рынка",
+                        "summary": f"Обновление {day}", "published_at": f"2026-12-{day}T08:00:00+00:00",
+                        "publication": {"edition": "MARKET_PULSE", "headline_ru": "Пульс рынка",
+                                        "summary_ru": f"Обновление {day}"},
+                    }, {
+                        "id": f"digest:COT_REPORT:{day}", "title": "Позиции",
+                        "published_at": f"2026-12-{day}T08:00:00+00:00",
+                        "publication": {"edition": "COT_REPORT", "headline_ru": "Позиции"},
+                    }])
+                pulse, cursor = await storage.get_news_page(edition="MARKET_PULSE")
+                self.assertIsNone(cursor)
+                self.assertEqual([row["summary"] for row in pulse], ["Обновление 02"])
+                first, cursor = await storage.get_news_page(limit=1, edition="COT_REPORT")
+                second, cursor = await storage.get_news_page(limit=1, before=cursor, edition="COT_REPORT")
+                self.assertEqual([row["id"] for row in first + second], ["digest:COT_REPORT:02", "digest:COT_REPORT:01"])
+                self.assertIsNone(cursor)
+
     async def test_archive_news_items_upserts_only_valid_records(self):
         db = FakeDatabase()
         with patch.object(storage.db_compat, "connect", return_value=db):

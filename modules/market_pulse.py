@@ -1,8 +1,7 @@
 """Compact global market pulse for the pinned Telegram message."""
 import datetime
 import logging
-
-import requests
+import math
 
 logger = logging.getLogger(__name__)
 
@@ -18,9 +17,11 @@ def _download_quote(ticker: str) -> dict | None:
         if len(closes) < 1:
             return None
         current = float(closes.iloc[-1])
-        previous = float(closes.iloc[-2]) if len(closes) > 1 else current
-        change = ((current - previous) / previous * 100) if previous else 0.0
-        return {"value": current, "change_pct": change}
+        previous = float(closes.iloc[-2]) if len(closes) > 1 else None
+        if not math.isfinite(current):
+            return None
+        change = (current / previous - 1) * 100 if previous and math.isfinite(previous) else None
+        return {"value": current, "change_pct": change, "observed_date": closes.index[-1].date().isoformat()}
     except Exception as exc:
         logger.warning("Global quote %s failed: %s", ticker, exc)
         return None
@@ -43,35 +44,30 @@ def _format_quote(label: str, quote: dict | None, decimals: int = 2) -> str:
     change_text = "n/d" if change is None else f"{change:+.2f}%"
     return (
         f"{_emoji(change)}<b>{label}</b> "
-        f"<code>{quote['value']:,.{decimals}f}</code> "
+        f"<code>{quote['value']:,.{decimals}f}{'%' if label == '10Y' else ''}</code> "
         f"<code>{change_text}</code>"
     )
 
 
-def build_pulse_text() -> str:
-    """Three compact lines; unavailable sources are shown as n/d, never invented."""
+def collect_pulse() -> dict:
     tickers = {
-        "SPX": "^GSPC",
-        "NDX": "^IXIC",
-        "VIX": "^VIX",
-        "DXY": "DX-Y.NYB",
-        "10Y": "^TNX",
-        "WTI": "CL=F",
-        "Gold": "GC=F",
+        "SPX": "^GSPC", "Nasdaq Composite": "^IXIC", "VIX": "^VIX",
+        "DXY": "DX-Y.NYB", "10Y": "^TNX", "WTI": "CL=F", "Золото": "GC=F",
     }
-    quotes = {label: _download_quote(ticker) for label, ticker in tickers.items()}
-    # Yahoo reports ^TNX in percentage points*10.
-    if quotes["10Y"]:
-        quotes["10Y"]["value"] /= 10
+    quotes = []
+    for label, ticker in tickers.items():
+        quote = _download_quote(ticker) or {"value": None, "change_pct": None, "observed_date": None}
+        quotes.append({"label": label, "ticker": ticker, **quote})
+    return {"as_of": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "quotes": quotes, "source": "Yahoo Finance"}
 
-    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
-    return (
-        f"<b>📊 ПУЛЬС РЫНКА</b> <code>{now:%H:%M} МСК</code>\n\n"
-        f"{_format_quote('SPX', quotes['SPX'], 2)} | "
-        f"{_format_quote('NDX', quotes['NDX'], 2)}\n"
-        f"{_format_quote('VIX', quotes['VIX'], 2)} | "
-        f"{_format_quote('DXY', quotes['DXY'], 2)} | "
-        f"{_format_quote('10Y', quotes['10Y'], 2)}\n"
-        f"{_format_quote('WTI', quotes['WTI'], 2)} | "
-        f"{_format_quote('Gold', quotes['Gold'], 2)}"
+
+def build_pulse_text(snapshot=None) -> str:
+    """Format the same market snapshot used by the Mini App."""
+    snapshot = snapshot if snapshot is not None else collect_pulse()
+    now = datetime.datetime.fromisoformat(snapshot["as_of"]).astimezone(
+        datetime.timezone(datetime.timedelta(hours=3))
     )
+    lines = [_format_quote(row["label"], row if row["value"] is not None else None) for row in snapshot["quotes"]]
+    return (f"<b>📊 ПУЛЬС РЫНКА</b> <code>{now:%H:%M} МСК</code>\n\n"
+            + "\n".join(" | ".join(lines[start:end]) for start, end in [(0, 2), (2, 5), (5, 7)]))
