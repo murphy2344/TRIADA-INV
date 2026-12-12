@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react";
+import { SectorHeatmap } from "./SectorHeatmap";
 import { assetSymbol } from "./marketJourney";
 
 const sections: Record<string, string> = {
@@ -22,6 +23,10 @@ const sectors: Record<string, [string, string]> = {
   XLF: ["Финансы", "Financials"], XLY: ["Потребительские товары", "Consumer Discretionary"],
   XLB: ["Материалы", "Materials"], XLU: ["Коммунальные услуги", "Utilities"],
 };
+export function sectorLabel(symbol: string, fallback: string) {
+  return sectors[symbol]?.[0] ?? fallback;
+}
+
 const legacySectors: Record<string, string> = { "Потреб. (защитн.)": "XLP", "Потреб. (циклич.)": "XLY", "Коммунальные": "XLU" };
 const percent = new Intl.NumberFormat("ru-RU", { signDisplay: "exceptZero", maximumFractionDigits: 2 });
 const numbers = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
@@ -65,7 +70,7 @@ function readRow(line: string, edition: string) {
   if (sector && ["SECTOR_HEATMAP", "SECTOR_PERFORMANCE"].includes(edition)) {
     const [, name, ticker, day, week] = sector;
     const symbol = ticker || legacySectors[name] || Object.keys(sectors).find(key => sectors[key].includes(name));
-    return { label: symbol ? sectors[symbol]?.[0] ?? name : name, symbol, change: Number(day),
+    return { label: symbol ? sectorLabel(symbol, name) : name, symbol, change: Number(day),
       week: week === undefined ? undefined : Number(week) };
   }
   const earnings = line.match(/^([A-Z][A-Z.\d-]*)(?:\s+—\s+(\d{2}\.\d{2})|\s+\(([^)]+)\)|$)$/);
@@ -134,13 +139,7 @@ export function EditionReport({ body, edition, title, onSelect, heatmap }: {
     const netNumber = exposure ? Number(exposure[1].replaceAll(",", "")) : 0;
     return <section className="edition-block" key={index}>
       {block.heading && <h4>{block.heading}</h4>}
-      {heat ? <div className="edition-sector-tiles">{block.rows.map(row => {
-        const Tag = row.symbol ? "button" : "div";
-        return <Tag key={row.label} data-tone={(row.change ?? 0) > 0 ? "up" : (row.change ?? 0) < 0 ? "down" : undefined}
-          onClick={row.symbol ? () => onSelect(row.symbol!) : undefined}>
-          <span>{row.label}</span><b><Change value={row.change}/></b>
-        </Tag>;
-      })}</div> : block.rows.length > 0 && <div className={`edition-data${week ? " edition-data--weekly" : ""}`}>
+      {heat ? <SectorHeatmap sectors={block.rows} onSelect={onSelect}/> : block.rows.length > 0 && <div className={`edition-data${week ? " edition-data--weekly" : ""}`}>
         {week && <div className="edition-data-row edition-data-labels"><span>Сектор</span><span>День</span><span>Неделя</span></div>}
         {block.rows.map((row, i) => <div className="edition-data-row" key={i}>
           <span>{row.symbol ? <button className="edition-asset" onClick={() => onSelect(row.symbol!)}>{row.label}<ChevronRight size={13}/></button> : <b>{row.label}</b>}

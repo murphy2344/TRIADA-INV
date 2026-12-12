@@ -1,3 +1,4 @@
+import { SectorHeatmap } from "./SectorHeatmap";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
-import { EditionReport } from "./EditionReport";
+import { EditionReport, sectorLabel } from "./EditionReport";
 import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
 import { MarketDirectory } from "./MarketDirectory";
 import { SessionSplash } from "./SessionSplash";
@@ -546,7 +547,31 @@ function AnalyticsScreen({ sectors, loading, onSelect }: { sectors: SectorPerfor
   const [range, setRange] = useState<"day" | "week">("day");
   const values = sectors.map(item => range === "day" ? item.change_pct : item.week_change_pct).filter((value): value is number => value != null);
   const positive = values.filter(value => value > 0).length;
-  return <><div className="filter-row"><button className={range === "day" ? "active" : ""} onClick={() => setRange("day")}>День</button><button className={range === "week" ? "active" : ""} onClick={() => setRange("week")}>Неделя</button></div><section className="panel"><span className="eyebrow">ТЕПЛОВАЯ КАРТА СЕКТОРОВ</span>{loading ? <div className="empty-state">Загружаем отраслевые ETF…</div> : <div className="heatmap">{sectors.map(s => { const value = range === "day" ? s.change_pct : s.week_change_pct; const cls = value == null ? "mild" : value > 1 ? "hot" : value > 0 ? "up" : value < -1 ? "cold" : "down"; return <button className={`heat heat--${cls}`} key={s.symbol} onClick={() => onSelect(s.symbol)}><b>{s.name}</b><span>{fmtChange(value)}</span></button>; })}</div>}<div className="data-footnote"><Clock3 size={12}/> Цвет показывает изменение цены отраслевого ETF</div></section><div className="metric-grid">{[["Рост", values.length ? `${positive}/${values.length}` : "—"],["Среднее", values.length ? fmtChange(values.reduce((a,b)=>a+b,0)/values.length) : "—"],["Лидер", sectors[0]?.symbol ?? "—"],["Режим", values.length && positive > values.length / 2 ? "Risk-on" : values.length ? "Risk-off" : "—"]].map(([l,v])=><div className="metric" key={l}><small>{l}</small><strong>{v}</strong></div>)}</div></>;
+  const map = sectors.map(sector => ({
+    label: sectorLabel(sector.symbol, sector.name), symbol: sector.symbol,
+    change: range === "day" ? sector.change_pct : sector.week_change_pct,
+  }));
+  const leader = map.reduce<typeof map[number] | undefined>((best, sector) =>
+    sector.change != null && (best?.change == null || sector.change > best.change) ? sector : best, undefined);
+  const metrics = [
+    ["Рост", values.length ? `${positive}/${values.length}` : "—"],
+    ["Среднее", values.length ? fmtChange(values.reduce((a, b) => a + b, 0) / values.length) : "—"],
+    ["Лидер", leader?.symbol ?? "—"],
+    ["Режим", values.length && positive > values.length / 2 ? "Risk-on" : values.length ? "Risk-off" : "—"],
+  ];
+  return <>
+    <section className="panel sector-analytics">
+      <SectionHeader title="Тепловая карта секторов"/>
+      <div className="filter-row" role="group" aria-label="Период карты">
+        <button className={range === "day" ? "active" : ""} aria-pressed={range === "day"} onClick={() => setRange("day")}>День</button>
+        <button className={range === "week" ? "active" : ""} aria-pressed={range === "week"} onClick={() => setRange("week")}>Неделя</button>
+      </div>
+      {loading && !sectors.length ? <div className="empty-state">Загружаем отраслевые ETF…</div> :
+        <SectorHeatmap sectors={map} onSelect={onSelect}/>}
+    </section>
+    <div className="metric-grid">{metrics.map(([label, value]) =>
+      <div className="metric" key={label}><small>{label}</small><strong>{value}</strong></div>)}</div>
+  </>;
 }
 
 function AlertsScreen({ overview, initData, preview, initialTicker, onAlerts }: { overview: PersonalOverview | null; initData: string; preview: boolean; initialTicker: string | null; onAlerts: (alerts: PersonalOverview["alerts"]) => void }) {
