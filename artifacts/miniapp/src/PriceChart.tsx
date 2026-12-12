@@ -57,8 +57,8 @@ function draw(canvas: HTMLCanvasElement, bars: PriceBar[], mode: "line" | "candl
   }
   ctx.font = "11px system-ui, sans-serif";
   ctx.textBaseline = "middle";
-  ctx.strokeStyle = "#293643";
-  ctx.fillStyle = "#a9b5c3";
+  ctx.strokeStyle = "rgba(255,255,255,.09)";
+  ctx.fillStyle = "#aaaab0";
   for (let step = 0; step <= 4; step++) {
     const level = high - (high - low) * step / 4;
     line(LEFT, y(level), right, y(level));
@@ -70,7 +70,6 @@ function draw(canvas: HTMLCanvasElement, bars: PriceBar[], mode: "line" | "candl
     const date = new Date(bars[index].time);
     const text = bars[index].time.length > 10 && bars[0].time.slice(0, 10) === bars.at(-1)?.time.slice(0, 10)
       ? utcTime.format(date) : axisDate.format(date);
-    line(x(index), top, x(index), bottom);
     ctx.textAlign = step === 0 ? "left" : step === tickCount - 1 ? "right" : "center";
     ctx.fillText(text, x(index), bottom + 14);
   }
@@ -82,7 +81,7 @@ function draw(canvas: HTMLCanvasElement, bars: PriceBar[], mode: "line" | "candl
     ctx.setLineDash([]);
   }
   const end = bars.at(-1)!.close;
-  const trend = end >= (baseline ?? bars[0].close) ? "#49d69e" : "#ff7583";
+  const trend = end >= (baseline ?? bars[0].close) ? "#65d4a0" : "#f27f86";
   const barWidth = Math.max(1, Math.min(9, (right - LEFT) / bars.length * .55));
   if (mode === "line") {
     const path = new Path2D();
@@ -90,21 +89,21 @@ function draw(canvas: HTMLCanvasElement, bars: PriceBar[], mode: "line" | "candl
     const area = new Path2D(path);
     area.lineTo(right, bottom); area.lineTo(LEFT, bottom); area.closePath();
     const fill = ctx.createLinearGradient(0, top, 0, bottom);
-    fill.addColorStop(0, `${trend}42`);
+    fill.addColorStop(0, `${trend}29`);
     fill.addColorStop(1, `${trend}03`);
     ctx.fillStyle = fill; ctx.fill(area);
     ctx.strokeStyle = trend; ctx.lineWidth = 2; ctx.lineJoin = "miter"; ctx.stroke(path);
   } else {
     bars.forEach((bar, index) => {
       if (bar.open == null || bar.high == null || bar.low == null) return;
-      ctx.strokeStyle = ctx.fillStyle = bar.close >= bar.open ? "#49d69e" : "#ff7583";
+      ctx.strokeStyle = ctx.fillStyle = bar.close >= bar.open ? "#65d4a0" : "#f27f86";
       line(x(index), y(bar.high), x(index), y(bar.low));
       ctx.fillRect(x(index) - barWidth / 2, Math.min(y(bar.open), y(bar.close)), barWidth,
         Math.max(1, Math.abs(y(bar.open) - y(bar.close))));
     });
   }
   if (study) {
-    ctx.beginPath(); ctx.lineWidth = 1.2; ctx.strokeStyle = "#ffca77";
+    ctx.beginPath(); ctx.lineWidth = 1.2; ctx.strokeStyle = "#ddbc88";
     bars.forEach((_bar, index) => {
       const value = average(bars, index, 20);
       if (value != null) index === 19 ? ctx!.moveTo(x(index), y(value)) : ctx!.lineTo(x(index), y(value));
