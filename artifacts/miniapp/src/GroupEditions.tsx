@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { getGroupEditions, type GroupEdition, type NewsStory } from "./api";
+import { EditionReport } from "./EditionReport";
 import { affectedSymbols } from "./marketJourney";
 
 const marketNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
@@ -91,6 +92,47 @@ const demoEditions: NewsStory[] = [{
   } },
 }];
 
+const demoReports = [
+  ["MARKET_SNAPSHOT", "Глобальная рыночная сводка", `📊 MARKET PULSE — 12.12.2026
+🇺🇸 US INDICES:
+• S&P 500: 7,066.17 (+0.28%) ⬆️
+• Nasdaq: 23,587.96 (+1.09%) 🟢
+
+₿ CRYPTO:
+• Bitcoin: $47,968.26 (+2.21%) 🚀`],
+  ["GLOBAL_LEADERS", "Глобальные лидеры", `🔍 SCREENER: TOP_MOVERS
+🚀 TOP GAINERS:
+• AVGO: $350.80 (+8.72%)
+• NIO: $2.63 (+6.05%)
+💥 TOP LOSERS:
+• CVX: $198.47 (-5.53%)`],
+  ["SCREENER_TOP_MOVERS", "Лидеры роста и падения", `TOP GAINERS:
+• META: $687.34 (+5.85%)
+TOP LOSERS:
+• XOM: $152.54 (-5.26%)`],
+  ["SECTOR_HEATMAP", "Тепловая карта секторов", `ТЕПЛОВАЯ КАРТА СЕКТОРОВ
+
+• Технологии: +0.56%
+• Коммуникации: +0.32%
+• Коммунальные: -1.45%`],
+  ["SECTOR_PERFORMANCE", "Динамика секторов", `Сегодня:
+🟢 Technology (XLK): +1.21% | Неделя: -0.7%
+🔴 Energy (XLE): -4.81% | Неделя: -5.9%`],
+  ["EARNINGS_UPCOMING", "Ближайшие отчёты компаний", `СКОРО ОТЧЁТНОСТЬ
+
+• ORCL — 14.12
+
+#Отчетность #Акции`],
+  ["COT_REPORT", "Позиции участников фьючерсного рынка · COT", `Отчёт CFTC за 2026-12-01
+
+PAX GOLD PERP STYLE
+Крупные спекулянты нетто: -588 контрактов — медвежий настрой 🔴
+(лонг: 1,141 / шорт: 1,729)`],
+].map(([edition, title, summary]): NewsStory => ({
+  id: `demo-${edition}`, title, summary, source: "Демо", url: "", published_at: demoTime,
+  source_count: 1, status: "preview", analysis: { edition },
+}));
+
 function SentimentScale({ score }: { score: number }) {
   const { index } = scoreBand(score);
   return <div className="sentiment-scale" aria-hidden="true">
@@ -150,10 +192,14 @@ function EditionCard({ story, selectAsset }: { story: NewsStory; selectAsset: (s
     <time dateTime={story.published_at}>Публикация · {formatEditionTime(story.published_at)}</time>
     {!marketEdition && <h3>{story.title}</h3>}
     {marketEdition ? <MarketEdition story={story} details={details} selectAsset={selectAsset}/> :
-      details.sectors?.length ? <div className="heatmap">{details.sectors.map(sector => <button
-        key={sector.symbol} className={`heat heat--${sector.change_pct > 0 ? "up" : sector.change_pct < 0 ? "down" : "mild"}`}
-        onClick={() => selectAsset(sector.symbol)}><b>{sector.label}</b><span>{percentage(sector.change_pct)}</span></button>)}</div>
-        : <p className="edition-summary">{story.summary}</p>}
+      <>
+        <EditionReport body={story.summary} title={story.title} edition={String(story.analysis?.edition ?? "")}
+          onSelect={selectAsset} heatmap={details.sectors?.map(sector => ({
+            label: sector.label, symbol: sector.symbol, change: sector.change_pct,
+          }))}/>
+        {story.summary && <details className="original-edition"><summary>Оригинал выпуска</summary>
+          <p className="edition-summary">{story.summary}</p></details>}
+      </>}
     {symbols.length > 0 && <div className="ticker-row">{symbols.map(symbol =>
       <button key={symbol} className="ticker-link" onClick={() => selectAsset(symbol)}>{symbol}<ChevronRight size={12}/></button>)}</div>}
     {links.length > 0 && <details className="edition-sources"><summary>Источники · {links.length}</summary>
@@ -257,16 +303,18 @@ export function GroupEditionsScreen({ initData, initialEdition, preview, selectA
       if (paging.current === request) paging.current = null;
     }
   };
-  const visible = preview ? demoEditions.filter(story => story.analysis?.edition === edition) : stories;
+  const demo = [...demoEditions, ...demoReports];
+  const options = preview ? demo.map(story => ({ id: String(story.analysis?.edition), group: "Примеры", title: story.title })) : catalog;
+  const visible = preview ? demo.filter(story => story.analysis?.edition === edition) : stories;
   const title = edition === PULSE ? "Пульс рынка" : edition === FEAR ? "Страх и жадность" : "Публикации группы";
-  const groups = [...new Set(catalog.map(item => item.group))];
+  const groups = [...new Set(options.map(item => item.group))];
   return <section className="group-editions">
     <button className="text-action" onClick={onBack}>‹ {backLabel}</button>
     <h1>{title}</h1>
-    {catalog.length > 0 && <label className="group-edition-picker">Рубрика
+    {options.length > 0 && <label className="group-edition-picker">Рубрика
       <select value={edition} onChange={event => selectEdition(event.target.value)}>
         {groups.map(group => <optgroup key={group} label={group}>
-          {catalog.filter(item => item.group === group).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          {options.filter(item => item.group === group).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
         </optgroup>)}
       </select>
     </label>}

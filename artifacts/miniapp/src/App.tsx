@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
+import { EditionReport } from "./EditionReport";
 import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
 import { MarketDirectory } from "./MarketDirectory";
 import { SessionSplash } from "./SessionSplash";
@@ -378,13 +379,6 @@ const previewStories: NewsStory[] = [{
   analysis: { ticker: "SPY", impact_level: "medium" },
 }];
 
-function cleanEditionSummary(summary: string) {
-  return summary.split(/\r?\n/).flatMap(line => {
-    if (/^\s*Источники\s*:/iu.test(line)) return [];
-    return [line.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").trim()];
-  }).filter(line => line && !/^\s*[•·]\s*/u.test(line)).join("\n");
-}
-
 function editionSourceLabel(link: string) {
   try {
     const host = new URL(link).hostname.replace(/^www\./i, "");
@@ -437,7 +431,9 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
             {displayTime ? new Date(displayTime).toLocaleString("ru-RU") : "Время неизвестно"}
           </time>
         </div>
-        <h2>{story.title}</h2><p className={edition ? "edition-summary" : undefined}>{edition ? cleanEditionSummary(story.summary) : story.summary}</p>
+        <h2>{story.title}</h2>
+        {edition ? <EditionReport body={story.summary} edition={String(analysis.edition)} title={story.title} onSelect={onSelect}/>
+          : <p>{story.summary}</p>}
         <div className="ticker-row">{related.slice(0, 5).map(symbol =>
           <button type="button" className="ticker-link" key={symbol} onClick={() => onSelect(symbol)}>{symbol} <ChevronRight size={12}/></button>)}</div>
         {(held.length > 0 || watched.length > 0) && <p className="news-impact">
