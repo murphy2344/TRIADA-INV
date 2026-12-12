@@ -39,7 +39,7 @@ SECTOR_ETFS = {
 async def _fetch_sector_performance(symbol: str) -> dict[str, Any] | None:
     """Fetch performance for a sector ETF."""
     try:
-        hist = await asyncio.to_thread(charting._fetch_yfinance_history, symbol, "5d")
+        hist = await asyncio.to_thread(charting._fetch_yfinance_history, symbol, "1mo")
 
         if hist is None or hist.empty or len(hist) < 2:
             return None
@@ -48,9 +48,9 @@ async def _fetch_sector_performance(symbol: str) -> dict[str, Any] | None:
         prev_close = hist["Close"].iloc[-2]
         change_pct = ((current_price - prev_close) / prev_close) * 100
 
-        # Week performance (5 days ago)
-        if len(hist) >= 5:
-            week_ago_price = hist["Close"].iloc[0]
+        # Five complete intervals require six closes.
+        if len(hist) >= 6:
+            week_ago_price = hist["Close"].iloc[-6]
             week_change_pct = ((current_price - week_ago_price) / week_ago_price) * 100
         else:
             week_change_pct = None
@@ -61,6 +61,8 @@ async def _fetch_sector_performance(symbol: str) -> dict[str, Any] | None:
             "price": current_price,
             "change_pct": change_pct,
             "observed_at": hist.index[-1].date().isoformat(),
+            "source": "Yahoo Finance",
+            "observation_kind": "daily_bar",
             "week_change_pct": week_change_pct,
         }
     except Exception as e:

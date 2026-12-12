@@ -382,6 +382,7 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> d
                 "avg_pnl": round(row[2], 2) if row[2] is not None else 0.0,
                 "recorded": all_row[0] or 0,
                 "pending": all_row[1] or 0,
+                "legacy": max(0, (all_row[0] or 0) - (all_row[1] or 0) - total) if fixed_horizon else 0,
             }
 
 
@@ -740,14 +741,14 @@ async def archive_news_items(items: list[dict]) -> int:
 @failover.operation("news_items", write=True)
 async def update_news_processing(
     news_id: str, status: str, analysis: dict | None = None, post_type: str | None = None
-) -> None:
+) -> bool:
     """Store the latest processing state and normalized AI result for an item."""
     import json
     if not news_id:
-        return
+        return False
     payload = json.dumps(analysis, ensure_ascii=False, default=str) if analysis is not None else None
     async with db_compat.connect(DB_PATH) as db:
-        await db.execute(
+        async with db.execute(
             """
             UPDATE news_items
             SET processing_status = ?, analysis_json = COALESCE(?, analysis_json),
@@ -756,10 +757,13 @@ async def update_news_processing(
                 processed_at = CASE WHEN ? IN ('analyzed', 'ready_to_publish', 'skipped', 'failed', 'published', 'duplicate')
                                     THEN CURRENT_TIMESTAMP ELSE processed_at END
             WHERE (processing_status <> 'published' OR ? = 'published') AND news_id = ?
+            RETURNING news_id
             """,
             (status, payload, post_type, status, status, status, news_id),
-        )
+        ) as cursor:
+            changed = await cursor.fetchone() is not None
         await db.commit()
+        return changed
 
 
 @failover.operation("news_items", write=False)
@@ -787,7 +791,7 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
         async with db.execute(
             f"""
             SELECT news_id, title, source, url, summary, published_at,
-                   source_count, corroborating_sources_json, retry_count, analysis_json
+                   source_count, corroborating_sources_json, retry_count, analysis_json, first_seen_at
             FROM news_items
             WHERE (
                 processing_status IN ('collected', 'ready_to_publish')
@@ -819,6 +823,7 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
             "url": row[3] or "", "summary": row[4] or "",
             "published_at": row[5] or "", "source_count": int(row[6] or 1),
             "retry_count": int(row[8] or 0),
+            "first_seen_at": str(row[10]) if row[10] else "",
             "corroborating_sources": corroborating if isinstance(corroborating, list) else [],
             "analysis": analysis if isinstance(analysis, dict) else None,
         })

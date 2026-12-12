@@ -1,7 +1,8 @@
 import asyncio
 import html
 import logging
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 import pytz
 
 from modules import news_sources, ai_analyzer, charting, media, formatter, miniapp_menu
@@ -94,15 +95,19 @@ async def _archive_news_items(items: list[dict]) -> bool:
         return False
 
 
-async def _set_news_state(news_id: str, status: str, analysis: dict | None = None, post_type: str | None = None) -> None:
+async def _set_news_state(news_id: str, status: str, analysis: dict | None = None, post_type: str | None = None) -> bool:
     if not news_id:
-        return
+        return False
     try:
-        await storage.update_news_processing(news_id, status, analysis=analysis, post_type=post_type)
+        changed = await storage.update_news_processing(news_id, status, analysis=analysis, post_type=post_type)
+        if not changed:
+            return False
         if status == "published" and post_type == "BREAKING":
             news_updates.published()
+        return True
     except Exception:
         logger.exception("NEWS_PROCESSING_STATE_FAILED news_id=%s status=%s", news_id, status)
+        return False
 
 
 async def _persist_analysis_results(analyses: list[dict], status: str = "analyzed") -> None:
@@ -223,6 +228,7 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
         return False
 
     try:
+        processing_started = time.monotonic()
         await _archive_news_items([item])
         if await dedup.is_duplicate(item["id"], item["title"]):
             await _set_news_state(item.get("id"), "duplicate")
@@ -302,8 +308,14 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
         if send_detail:
             logger.warning("BREAKING published with fallback: %s", send_detail)
 
+        delivered = datetime.now(timezone.utc)
         await storage.mark_published(item["id"], item["title"], source, url, "BREAKING")
-        await _set_news_state(item.get("id"), "published", analysis=analysis, post_type="BREAKING")
+        if await _set_news_state(item.get("id"), "published", analysis=analysis, post_type="BREAKING"):
+            logger.info(
+                "NEWS_DELIVERY news_id=%s source_at=%s first_seen_at=%s telegram_at=%s archived_at=%s processing_seconds=%.2f",
+                item["id"], item.get("published_at") or "-", item.get("first_seen_at") or "-",
+                delivered.isoformat(), datetime.now(timezone.utc).isoformat(), time.monotonic() - processing_started,
+            )
         await dedup.mark_as_published(item["id"], item["title"])
         await dedup.mark_event_published(subject_en, category)
         await storage.increment_stats()
@@ -321,7 +333,7 @@ async def run_breaking(bot, admin_id: str = None):
     except Exception:
         logger.exception("NEWS_QUEUE_READ_FAILED; falling back to current collection")
         pending = collected
-    news_list = await asyncio.to_thread(news_sources.fetch_breaking_news, 2, pending)
+    news_list = await asyncio.to_thread(news_sources.fetch_breaking_news, 8, pending)
     logger.info("NEWS_QUEUE pending=%d fetched=%d", len(pending), len(collected))
 
     # Filter repeated headlines before AI and bound work per two-minute poll.

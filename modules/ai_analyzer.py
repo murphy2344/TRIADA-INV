@@ -94,7 +94,9 @@ confidence or mark a claim confirmed solely because multiple headlines look alik
 Separate verified facts, reported claims, and your own market-impact hypotheses.
 
 CATEGORIES: macro, earnings, geopolitics, corporate, central_bank, commodity, regulatory, bonds.
-IMPACT: critical (>2%), high (1-2%), medium (0.5-1%), low (<0.5%).
+IMPACT: qualitative triage based on documented materiality, breadth of direct exposure,
+and time sensitivity. Use critical, high, medium or low. Do not assign price moves or
+treat the label as a forecast. A report without substantiated impact is low.
 TIMEFRAME: intraday, short (1-3d), medium (1-2w), long (1m+).
 SIGNAL: long, short, neutral, volatility.
 

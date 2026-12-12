@@ -4,6 +4,7 @@ import io
 import logging
 import os
 import threading
+import time
 from contextlib import AsyncExitStack
 from datetime import datetime
 
@@ -31,7 +32,8 @@ logger = logging.getLogger(__name__)
 MSK = pytz.timezone("Europe/Moscow")
 
 BOT_START_TIME = datetime.now()
-STORAGE_READY = threading.Event()
+STORAGE_PROBED_AT: float | None = None
+STORAGE_HEALTH_TTL_SECONDS = 180
 application = None
 scheduler = None
 
@@ -96,8 +98,22 @@ def health():
 
 @flask_app.route("/health/ready")
 def readiness():
-  ready = STORAGE_READY.is_set()
-  return {"status": "ready" if ready else "starting"}, 200 if ready else 503
+  probe = STORAGE_PROBED_AT
+  ready = probe is not None and time.monotonic() - probe < STORAGE_HEALTH_TTL_SECONDS
+  status = "ready" if ready else "storage_unavailable" if probe is not None else "starting"
+  return {"status": status}, 200 if ready else 503
+
+
+async def monitor_storage_readiness():
+  global STORAGE_PROBED_AT
+  while True:
+      try:
+          await asyncio.wait_for(storage.get_today_stats(), timeout=10)
+      except Exception as exc:
+          logger.warning("Readiness storage probe failed: %s", type(exc).__name__)
+      else:
+          STORAGE_PROBED_AT = time.monotonic()
+      await asyncio.sleep(60)
 
 
 def run_flask():
@@ -986,18 +1002,18 @@ async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ─── Main ─────────────────────────────────────────────────────────────────────
 async def main():
-  global application, scheduler
+  global application, scheduler, STORAGE_PROBED_AT
 
   threading.Thread(target=run_flask, daemon=True).start()
   logger.info("Flask dashboard started on :5000")
   await storage.init_db()
-  STORAGE_READY.set()
+  # Give the first periodic probe time to run after storage initialization.
+  STORAGE_PROBED_AT = time.monotonic()
 
   is_render = bool(os.environ.get("RENDER"))
   if not is_render:
       logger.warning("Not running on Render — Telegram polling DISABLED to avoid conflict. Flask only.")
-      while True:
-          await asyncio.sleep(60)
+      await monitor_storage_readiness()
       return
 
   application = ApplicationBuilder().token(BOT_TOKEN).build()
@@ -1058,6 +1074,8 @@ async def main():
   application.bot_data["admin_id"] = admin_id
 
   async with application, AsyncExitStack() as shutdown:
+      readiness_probe = asyncio.create_task(monitor_storage_readiness())
+      shutdown.callback(readiness_probe.cancel)
       if failover.enabled():
           async def notify_storage(message):
               if admin_id:

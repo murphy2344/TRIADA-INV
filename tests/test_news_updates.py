@@ -24,3 +24,10 @@ class NewsUpdateTests(unittest.IsolatedAsyncioTestCase):
             await pipeline._set_news_state("story", "published", post_type="BREAKING")
             self.assertNotEqual(news_updates.revision(), initial)
             store.assert_awaited_with("story", "published", analysis=None, post_type="BREAKING")
+
+    async def test_missing_archive_row_does_not_notify(self):
+        with patch.object(pipeline.storage, "update_news_processing", return_value=False):
+            initial = news_updates.revision()
+            archived = await pipeline._set_news_state("missing", "published", post_type="BREAKING")
+            self.assertFalse(archived)
+            self.assertEqual(news_updates.revision(), initial)

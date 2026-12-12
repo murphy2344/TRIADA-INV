@@ -4,7 +4,7 @@ Feeds are fetched concurrently with bounded workers. A failing publisher is
 cooled down independently, so one 429/timeout never blocks healthy sources.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 import feedparser
@@ -344,17 +344,25 @@ def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None
     )
     all_news = items if items is not None else fetch_news(limit_per_feed)
     all_news = [item for item in all_news if not is_excluded_russian_market_story(item)]
+    now = datetime.now(timezone.utc)
+    fresh_after = now - timedelta(minutes=90)
     scored = []
     for item in all_news:
         headline = (str(item.get("title") or "") + " " + str(item.get("summary") or "")).lower()
         score = 3 if any(word in headline for word in urgent_keywords) else (
             2 if any(word in headline for word in high_impact_keywords) else 0
         )
-        scored.append((score, str(item.get("published_at") or ""), item))
-    # Rank material events first; within the same priority, process the
-    # newest items first. Empty timestamps naturally fall behind dated news.
-    scored.sort(key=lambda row: (row[0], row[1] or ""), reverse=True)
-    selected = [row[2] for row in scored[:max(1, limit_per_feed)]]
+        raw_timestamp = str(item.get("published_at") or "")
+        try:
+            observed = datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+            if observed.tzinfo is None or observed > now:
+                observed = None
+        except ValueError:
+            observed = None
+        tier = 2 if observed and observed >= fresh_after else 1 if observed else 0
+        scored.append((tier, score, observed or datetime.min.replace(tzinfo=timezone.utc), item))
+    scored.sort(key=lambda row: row[:3], reverse=True)
+    selected = [row[3] for row in scored[:max(1, limit_per_feed)]]
     return selected
 
 

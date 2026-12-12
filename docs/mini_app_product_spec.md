@@ -260,3 +260,21 @@ client refreshes on its retry interval. Hidden tabs stop waiting.
 
 RSS collection and the editorial pipeline still precede publication, and
 breaking-news processing now considers the newest queued sources first.
+
+### Data trust and delivery measurements
+
+Breaking-news selection prioritizes source-dated stories from the last 90 minutes
+over historical or undated candidates while keeping the per-run processing cap.
+The publisher logs source, queue entry, Telegram acknowledgement and successful
+archive update as distinct times. Archive timing alone cannot measure arrival
+on an open phone. Compare latency only within the same delivery path.
+
+Sector analytics refreshes on entry, when visible again and every five minutes
+while open. Five-session returns compare six daily closes. The map shows
+observed breadth and identifies its data sources and observation times.
+
+Track Record separates fixed-horizon evaluation, legacy and pending records.
+The displayed directional movement is before costs and has no benchmark
+adjustment. The readiness endpoint expires after three minutes without a
+successful storage probe. Render's actual HTTP health check configuration must
+point to that endpoint separately.
