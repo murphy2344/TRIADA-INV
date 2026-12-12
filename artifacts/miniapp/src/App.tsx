@@ -569,6 +569,7 @@ function App() {
   const [target] = useState(() => readLaunchTarget(webApp));
   const [screen, setScreen] = useState<Screen>(() => parseLaunchTarget(target));
   const [initialEdition, setInitialEdition] = useState("MARKET_PULSE");
+  const [groupOrigin, setGroupOrigin] = useState<"home" | "news" | "analytics">("news");
   const [alertTicker, setAlertTicker] = useState(() => target?.startsWith("alert_") ? launchAsset(target) : null);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [overview, setOverview] = useState<PersonalOverview | null>(null);
@@ -666,6 +667,7 @@ function App() {
   };
   const openEdition = (edition: string) => {
     setInitialEdition(edition);
+    setGroupOrigin(screen === "home" || screen === "analytics" ? screen : "news");
     open("group");
   };
   const selectAsset = (ticker: string) => {
@@ -734,7 +736,8 @@ function App() {
           <span>Публикации группы</span><ChevronRight size={17}/>
         </button>}
         {screen === "group" && <GroupEditionsScreen initData={initData} initialEdition={initialEdition}
-          preview={preview} selectAsset={selectAsset} returnToNews={() => open("news")}/>}
+          preview={preview} selectAsset={selectAsset} onBack={() => open(groupOrigin)}
+          backLabel={groupOrigin === "home" ? "К обзору" : groupOrigin === "analytics" ? "К аналитике" : "К новостям"}/>}
         {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} exchanges={exchanges} onSelect={selectAsset} cursor={cursor} paging={paging} loadOlder={refresh}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => void refresh()}>Повторить</button>
