@@ -59,8 +59,7 @@ async def _download_remote_image(url: str) -> bytes:
 
 def _plain_text(text: str) -> str:
     """Remove Telegram HTML tags for a last-resort text-only delivery."""
-    text = html.unescape(str(text or ""))
-    return re.sub(r"<[^>]*>", "", text)
+    return html.unescape(re.sub(r"<[^>]*>", "", str(text or "")))
 
 
 def _thread_error(exc: Exception) -> bool:

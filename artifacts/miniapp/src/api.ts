@@ -237,6 +237,23 @@ export function getNews(initData: string, signal?: AbortSignal, before?: string)
   return apiRequest<{ as_of: string; stories: NewsStory[]; next_cursor?: string | null }>(`/api/miniapp/news${params}`, initData, { signal });
 }
 
+export interface GroupEdition {
+  id: string;
+  group: string;
+  title: string;
+}
+
+export function getGroupEditions(initData: string, signal?: AbortSignal, edition?: string, before?: string) {
+  const params = new URLSearchParams();
+  if (edition) params.set("edition", edition);
+  if (before) params.set("before", before);
+  const query = params.size ? `?${params}` : "";
+  return apiRequest<{ stories: NewsStory[]; editions: GroupEdition[]; next_cursor: string | null }>(
+    `/api/miniapp/group-editions${query}`, initData, { signal },
+  );
+}
+
+
 export type ExchangeSession = {
   open: string;
   close: string;
@@ -309,9 +326,4 @@ export async function getPortfolioValuation(initData: string, signal: AbortSigna
     positions.push(...page.positions);
   } while (positions.length < total);
   return { positions, total };
-}
-
-export type PublicEdition = { kind: string; title: string; body: string | null; published_at: string | null };
-export function getPublicEditions(initData: string, signal: AbortSignal) {
-  return apiRequest<{ editions: PublicEdition[] }>("/api/miniapp/public-editions", initData, { signal });
 }

@@ -330,6 +330,24 @@ class MiniAppAuthTests(unittest.TestCase):
         self.assertEqual(track_response.status_code, 200)
         self.assertEqual(track_response.get_json()["records"][0]["id"], 7)
 
+    def test_group_editions_require_auth_and_only_return_allowed_editions(self):
+        async def news(**kwargs):
+            edition = kwargs["edition"]
+            return [{"id": edition}], None
+
+        headers = {"X-Telegram-Init-Data": signed_init_data()}
+        with patch("modules.miniapp_auth.time.time", return_value=NOW), \
+             patch("modules.miniapp_api.storage.get_news_page", news):
+            client = self.app().test_client()
+            path = "/api/miniapp/group-editions"
+            self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(client.get(f"{path}?edition=PRIVATE_ALERT", headers=headers).status_code, 400)
+            response = client.get(path, headers=headers).get_json()
+            self.assertEqual([row["id"] for row in response["stories"]], ["MARKET_PULSE", "FEAR_GREED"])
+            response = client.get(f"{path}?edition=COT_REPORT", headers=headers).get_json()
+            self.assertEqual(response["stories"], [{"id": "COT_REPORT"}])
+            self.assertIn("FILINGS_13F", {edition["id"] for edition in response["editions"]})
+
     def test_alert_create_and_delete_are_scoped_to_verified_user(self):
         calls = []
 

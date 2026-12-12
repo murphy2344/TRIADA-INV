@@ -19,7 +19,8 @@ from modules.miniapp_auth import (
     public_user,
     validate_telegram_init_data,
 )
-from modules import miniapp_market, miniapp_terminal, storage
+from modules import miniapp_market, miniapp_terminal, public_editions, storage
+from modules.group_editions import EDITIONS
 
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,39 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         return jsonify({"ok": True, "as_of": miniapp_market.timestamp(), "stories": stories,
                         "next_cursor": _encode_news_cursor(next_position)}), 200
 
+    @app.get("/api/miniapp/group-editions")
+    def miniapp_group_editions():
+        try:
+            _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        edition = request.args.get("edition")
+        if edition is not None and edition not in EDITIONS:
+            return jsonify({"ok": False, "error": "invalid_group_edition"}), 400
+        try:
+            before = _news_cursor(request.args.get("before", ""))
+        except (ValueError, UnicodeError):
+            return jsonify({"ok": False, "error": "invalid_news_cursor"}), 400
+        try:
+            if edition is None:
+                async def headline_editions():
+                    return await asyncio.gather(
+                        public_editions.archive_page("MARKET_PULSE", limit=1),
+                        public_editions.archive_page("FEAR_GREED", limit=1),
+                    )
+                latest = asyncio.run(headline_editions())
+                stories = [rows[0] for rows, _ in latest if rows]
+                next_position = None
+            else:
+                stories, next_position = asyncio.run(public_editions.archive_page(edition, limit=20, before=before))
+        except Exception:
+            logger.exception("Mini App group editions unavailable")
+            return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        return jsonify({
+            "ok": True, "stories": stories, "next_cursor": _encode_news_cursor(next_position),
+            "editions": [{"id": key, "group": group, "title": title} for key, (group, title) in EDITIONS.items()],
+        })
+
     @app.get("/api/miniapp/exchange-sessions")
     def miniapp_exchange_sessions():
         try:
@@ -256,7 +290,6 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
     def miniapp_public_editions():
         try:
             _verified_user(bot_token)
-            from modules import public_editions
             editions = asyncio.run(public_editions.latest())
         except MiniAppAuthError as exc:
             return _auth_error(exc)

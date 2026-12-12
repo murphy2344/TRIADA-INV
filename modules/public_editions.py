@@ -1,10 +1,8 @@
 """Latest public group editions, shared with the Mini App (no extra provider calls)."""
 import json
-import logging
-from datetime import datetime, timezone
-from modules import storage, telegram_sender
+from modules import storage
+from modules.group_editions import EDITIONS as GROUP_EDITIONS, LEGACY_KINDS
 
-logger = logging.getLogger(__name__)
 EDITIONS = {
     "pulse": "Пульс рынка",
     "sentiment": "Fear & Greed",
@@ -25,31 +23,37 @@ EDITIONS = {
     "technical": "Технические сигналы"
 }
 
-async def save(kind: str, body: str) -> None:
-    if kind not in EDITIONS or not body:
-        return
+async def archive_page(edition: str, *, limit: int, before=None):
+    rows, cursor = await storage.get_news_page(limit=limit, before=before, edition=edition)
+    if rows or before or edition not in LEGACY_KINDS:
+        return rows, cursor
+    record = await _legacy_record(LEGACY_KINDS[edition])
+    if not record:
+        return [], None
+    return [{
+        "id": f"legacy-edition:{edition}", "title": GROUP_EDITIONS[edition][1], "source": "TRIADA",
+        "url": "", "summary": record["body"], "published_at": record["published_at"],
+        "source_count": 1, "status": "published", "analysis": {"edition": edition},
+    }], None
+
+
+async def _legacy_record(kind: str) -> dict | None:
+    raw = await storage.get_meta("public_edition:" + kind)
     try:
-        plain = telegram_sender._plain_text(body).strip()
-        if not plain:
-            return
-        record = {"kind": kind, "title": EDITIONS[kind], "body": plain[:30000],
-                  "published_at": datetime.now(timezone.utc).isoformat()}
-        await storage.set_meta("public_edition:" + kind, json.dumps(record, ensure_ascii=False))
-    except Exception as exc:
-        logger.warning("Public edition archive failed (%s): %s", kind, type(exc).__name__)
+        record = json.loads(raw) if raw else None
+        if isinstance(record, dict) and isinstance(record.get("body"), str) and isinstance(record.get("published_at"), str):
+            return record
+    except (ValueError, TypeError):
+        pass
+    return None
+
 
 async def latest() -> list:
+    """Compatibility response for clients using the original latest-editions API."""
     result = []
-    for kind, title in EDITIONS.items():
-        raw = await storage.get_meta("public_edition:" + kind)
-        if not raw:
-            result.append({"kind": kind, "title": title, "body": None, "published_at": None})
-            continue
-        try:
-            item = json.loads(raw)
-            if not isinstance(item, dict) or not isinstance(item.get("body"), str) or not isinstance(item.get("published_at"), str):
-                raise ValueError("invalid edition")
-            result.append({"kind": kind, "title": title, "body": item["body"], "published_at": item["published_at"]})
-        except (ValueError, TypeError):
-            result.append({"kind": kind, "title": title, "body": None, "published_at": None})
+    for edition, kind in LEGACY_KINDS.items():
+        rows, _ = await archive_page(edition, limit=1)
+        story = rows[0] if rows else None
+        result.append({"kind": kind, "title": EDITIONS[kind], "body": story["summary"] if story else None,
+                       "published_at": story["published_at"] if story else None})
     return result
