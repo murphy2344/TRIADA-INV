@@ -56,7 +56,7 @@ export function useNews(initData: string, active: boolean, demo: NewsStory[]) {
     void request();
     const refresh = () => { if (!document.hidden) void request(); };
     document.addEventListener("visibilitychange", refresh);
-    const interval = window.setInterval(refresh, 120_000);
+    const interval = window.setInterval(refresh, 30_000);
     return () => {
       document.removeEventListener("visibilitychange", refresh);
       window.clearInterval(interval);
