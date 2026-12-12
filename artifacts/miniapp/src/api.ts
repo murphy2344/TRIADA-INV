@@ -108,6 +108,9 @@ export interface SectorPerformance {
   price: number;
   change_pct: number;
   week_change_pct?: number | null;
+  observed_at?: string | null;
+  source?: string | null;
+  observation_kind?: "daily_bar" | "fallback_quote";
 }
 
 export interface TrackRecordItem {
@@ -130,7 +133,7 @@ export interface TrackRecordItem {
 }
 
 export interface TrackRecordData {
-  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number };
+  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number; legacy?: number };
   categories: Array<{ category: string; count: number; correct: number; accuracy_pct: number; avg_pnl: number }>;
   records: TrackRecordItem[];
 }
