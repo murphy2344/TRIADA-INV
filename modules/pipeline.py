@@ -563,10 +563,12 @@ async def run_monthly(bot, admin_id: str = None):
 async def run_exchange_openings(bot, now=None):
     """Announce a regular opening once using the Mini App trading calendar."""
     from datetime import timedelta, timezone
-    from modules.exchange_sessions import exchange_windows
+    from modules.exchange_sessions import BOT_OPENING_EXCHANGES, exchange_windows
 
     now = now or datetime.now(timezone.utc)
     for exchange in await asyncio.to_thread(exchange_windows, now):
+        if exchange["code"] not in BOT_OPENING_EXCHANGES:
+            continue
         for session in exchange["sessions"]:
             opening = datetime.fromisoformat(session["open"])
             if not timedelta(0) <= now - opening < timedelta(minutes=10):
