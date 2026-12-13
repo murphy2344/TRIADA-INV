@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { formatQuote } from "./marketFormat";
 import { getTerminalSection, type Filing, type Statement, type TerminalData, type TerminalSection } from "./api";
 
 const labels: Record<string, string> = {
@@ -9,6 +10,7 @@ const labels: Record<string, string> = {
   total_cash: "Денежные средства", total_debt: "Долг",
   operating_cash_flow: "Операционный денежный поток", free_cash_flow: "Свободный денежный поток",
   pe_ratio: "P/E", forward_pe: "Прогнозный P/E", target_mean: "Средняя цель",
+  strong_buy: "Активно покупать", buy: "Покупать", hold: "Держать", sell: "Продавать", strong_sell: "Активно продавать",
   target_low: "Минимальная цель", target_high: "Максимальная цель", number_of_analysts: "Число аналитиков",
 };
 const indexNames: Record<string, string> = {
@@ -137,25 +139,34 @@ export function AssetResearch({ ticker, section, initData, preview, onSelect }: 
   if (section === "calendar") return <section className="panel thesis-card">
     <h3>Макрокалендарь · 14 дней</h3>
     {data.events?.length ? data.events.map(event => <div className="terminal-row" key={`${event.date}:${event.name}`}>
-      <span>{event.name}</span><b>{dateLabel(event.date)}</b>
-    </div>) : <p>Поставщик пока не вернул даты релизов.</p>}
-    <p className="directory-note">Источник: FRED.</p>
+      <span>{event.name}{event.source && <small className="directory-note"> · {event.source}</small>}</span>
+      <b>{dateLabel(event.date)}</b>
+    </div>) : <p>Подтверждённых дат на ближайшие 14 дней пока нет.</p>}
   </section>;
   if (section === "peers") return <section className="panel thesis-card">
     <h3>Компании того же сектора</h3>
     {data.peers?.length ? data.peers.map(item => <button className="terminal-row" onClick={() => onSelect(item.symbol)} key={item.symbol}>
-      <span>{item.symbol} · {item.name}</span><b>P/E {item.pe_ratio == null ? "—" : num.format(item.pe_ratio)}</b>
+      <span>{item.symbol}{item.name !== item.symbol && ` · ${item.name}`}</span>
+      {item.pe_ratio != null && <b>P/E {num.format(item.pe_ratio)}</b>}
     </button>) : <p>Данные по компаниям сектора недоступны.</p>}
+    {data.source && <p className="directory-note">Источник · {data.source}</p>}
   </section>;
 
   if (section === "reports") return <FinancialReports data={data} />;
 
   const values = Object.entries(data.metrics ?? {}).filter((entry): entry is [string, number] => entry[1] != null);
-  return <>
-    {values.length > 0 && <div className="metric-grid">{values.map(([key, value]) => <div className="metric" key={key}>
-      <small>{labels[key]}</small><strong>{metricValue(key, value)}</strong>
-    </div>)}</div>}
-    {!values.length && <p className="empty-state">Поставщик пока не вернул показатели.</p>}
-    <p className="directory-note">Рыночные показатели: Yahoo Finance.{section === "technical" ? " Расчёт по дневным закрытиям." : ""}</p>
-  </>;
+  if (!values.length) return <div className="empty-state" role="status">
+    {section === "technical" ? "Пока недостаточно дневных баров для расчёта." : "Цели и рейтинги аналитиков временно недоступны."}
+    {" "}<button className="text-action" onClick={() => { setData(null); setRetry(value => value + 1); }}>Повторить</button>
+  </div>;
+  const source = [data.source, data.observed_at && dateLabel(data.observed_at),
+    section === "technical" && "Дневные бары"].filter(Boolean).join(" · ");
+  return <section className="panel thesis-card">
+    <h3>{section === "technical" ? "Технические показатели" : data.ratings ? "Распределение рекомендаций" : "Целевые цены аналитиков"}</h3>
+    <div className="metric-grid">{values.map(([key, value]) => <div className="metric" key={key}>
+      <small>{labels[key]}</small><strong>{key.startsWith("target_") && data.currency
+        ? formatQuote(value, ticker, data.currency) : metricValue(key, value)}</strong>
+    </div>)}</div>
+    {source && <p className="directory-note">{source}</p>}
+  </section>;
 }

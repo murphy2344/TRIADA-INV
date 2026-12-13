@@ -222,12 +222,16 @@ export type Statement = Filing & {
   eps: number | null;
 };
 export interface TerminalData {
+  source?: string | null;
+  observed_at?: string;
+  currency?: string | null;
+  ratings?: boolean;
   metrics?: Record<string, number | null>;
   earnings?: { date: string; estimate: number | null; actual: number | null; surprise_pct: number | null }[];
   filings?: Filing[];
   statements?: Statement[];
   peers?: { symbol: string; name: string; pe_ratio: number | null }[];
-  events?: { date: string; name: string }[];
+  events?: { date: string; name: string; source?: string }[];
   benchmark?: string;
   gauges?: string[];
   funds?: string[];

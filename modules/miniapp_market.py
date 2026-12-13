@@ -163,6 +163,11 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             current = {"symbol": ticker, "price": price, "change_pct": None,
                        "day_change_pct": change, "history": [], "source": provider, "observed_at": observed_at}
         info = _cached(f"asset-info:{ticker}", 900, lambda: charting._fetch_yfinance_info(ticker)) or {}
+        average_volume = _finite(info.get("averageVolume"))
+        if average_volume is None and len(daily) >= 20 and not ticker.startswith("^"):
+            volumes = [bar.get("volume") for bar in daily[-20:]]
+            if all(volume is not None for volume in volumes) and sum(volumes) > 0:
+                average_volume = sum(volumes) / len(volumes)
         return {
             **current,
             "bars": bars, "interval": interval, "session": session,
@@ -183,7 +188,7 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             "fifty_two_week_low": _finite(info.get("fiftyTwoWeekLow")),
             "fifty_two_week_high": _finite(info.get("fiftyTwoWeekHigh")),
             "volume": _finite(info.get("volume")),
-            "average_volume": _finite(info.get("averageVolume")),
+            "average_volume": average_volume,
             "eps": _finite(info.get("trailingEps")),
             "sector": str(info.get("sector") or "")[:80],
             "industry": str(info.get("industry") or "")[:100],
