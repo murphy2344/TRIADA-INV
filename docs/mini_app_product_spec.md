@@ -305,3 +305,19 @@ point to that endpoint separately.
   and leave. Device opt-out takes effect immediately on that device. Treat
   willingness-to-pay responses as stated preference, not revenue. Do not mix
   pilot metrics with actual positions or portfolio valuation.
+
+### Coverage of equity sessions
+
+The Overview and News show the regular cash-equity sessions of NZX, JPX,
+SGX, LSE and NYSE. Times are local to the device. The coverage list merges
+session windows and excludes exchange breaks to show gaps over the next 24
+hours. It excludes extended sessions, auctions and derivatives. Existing
+Telegram opening notifications continue for JPX, LSE and NYSE.
+
+SGX full days use continuous trading at 09:00–12:00 and 13:00–17:00
+Singapore time. The 2026 and 2027 holiday and half-day overrides use the
+[exchange's trading schedule](https://www.sgx.com/securities/trading) and
+the Ministry of Manpower holiday calendars. Unverified years have no
+SGX sessions. Other calendars use the pinned exchange-calendars package.
+NZX sessions can open on the previous UTC date and must remain visible
+through the regular close.

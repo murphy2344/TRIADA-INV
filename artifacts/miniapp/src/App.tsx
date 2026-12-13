@@ -215,7 +215,7 @@ function UpcomingEvent({ initData }: { initData: string }) {
 function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartLoading, stories, preview, initData, exchanges, selectAsset }: {
   open: (screen: Screen) => void; openEdition: (edition: string) => void; overview: PersonalOverview | null; liveQuotes: LiveQuote[];
   benchmark: AssetDetail | null; chartLoading: boolean; stories: NewsStory[];
-  preview: boolean; initData: string; exchanges: ExchangeWindows[]; selectAsset: (ticker: string) => void;
+  preview: boolean; initData: string; exchanges: ExchangeWindows[] | null; selectAsset: (ticker: string) => void;
 }) {
   const liveWatchlist = overview?.watchlist ?? [];
   const visibleQuotes: LiveQuote[] = liveQuotes.length ? liveQuotes.slice(0, 5) : preview ? quotes.map(q => ({ symbol: q.symbol, price: Number(q.price.replace(/[^0-9.]/g, "")), change_pct: Number(q.change.replace("−", "-").replace("%", "")), history: q.tone === "negative"
@@ -389,7 +389,7 @@ function editionSourceLabel(link: string) {
 }
 
 function NewsScreen({ stories, overview, exchanges, onSelect, openPortfolio, cursor, paging, loadOlder }: {
-  stories: NewsStory[]; overview: PersonalOverview | null; exchanges: ExchangeWindows[]; onSelect: (ticker: string) => void;
+  stories: NewsStory[]; overview: PersonalOverview | null; exchanges: ExchangeWindows[] | null; onSelect: (ticker: string) => void;
   openPortfolio: () => void;
   cursor: string | null; paging: "idle" | "loading" | "error"; loadOlder: (older?: boolean) => Promise<void>;
 }) {
