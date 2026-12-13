@@ -30,7 +30,7 @@ import { useNews } from "./useNews";
 import { AssetResearch, assetTitle } from "./AssetResearch";
 import { PriceChart, SessionDetails } from "./PriceChart";
 import { formatQuote, quoteCurrency } from "./marketFormat";
-import { affectedSymbols, filterStories, launchAsset, type NewsFilter } from "./marketJourney";
+import { affectedSymbols, filterStories, launchAsset, personalNewsMatches, type NewsFilter } from "./marketJourney";
 import {
   createSession,
   createAlert,
@@ -317,11 +317,9 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const tabs: [TerminalSection, string][] = [["context", "Обзор"], ["technical", "Теханализ"]];
   if (isCompany) tabs.push(["reports", "Отчётность"], ["analysts", "Аналитики"], ["peers", "Сектор"]);
   if (isIndex || ticker === "SPY") tabs.push(["calendar", "Макрокалендарь"]);
-  const newsAliases = ticker === "^GSPC" || ticker === "SPY" ? ["^GSPC", "SPX", "SPY", "S&P 500"] : [ticker];
-  const relatedNews = stories.filter(story => {
-    const assets: unknown = story.analysis?.affected_assets;
-    return Array.isArray(assets) && assets.some(value => typeof value === "string" && newsAliases.includes(value.trim().toUpperCase()));
-  }).slice(0, 4);
+  const newsAliases = ticker === "^GSPC" || ticker === "SPY" ? ["^GSPC", "SPX", "SPY"] : [ticker];
+  const relatedNews = stories.filter(story =>
+    affectedSymbols(story).some(symbol => newsAliases.includes(symbol))).slice(0, 4);
   const currency = quoteCurrency(ticker, asset?.currency);
   const displayPrice = formatQuote(asset?.price, ticker, currency);
   const lastBar = asset?.observed_at;
@@ -389,8 +387,9 @@ function editionSourceLabel(link: string) {
   } catch { return "Источник"; }
 }
 
-function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, loadOlder }: {
+function NewsScreen({ stories, overview, exchanges, onSelect, openPortfolio, cursor, paging, loadOlder }: {
   stories: NewsStory[]; overview: PersonalOverview | null; exchanges: ExchangeWindows[]; onSelect: (ticker: string) => void;
+  openPortfolio: () => void;
   cursor: string | null; paging: "idle" | "loading" | "error"; loadOlder: (older?: boolean) => Promise<void>;
 }) {
   const end = useRef<HTMLDivElement>(null);
@@ -414,10 +413,7 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
       const impact = analysis.impact_level;
       const explanation = typeof analysis.impact_text === "string" ? analysis.impact_text : "";
       const related = affectedSymbols(story);
-      const positions = new Set(overview?.portfolio.map(position => position.ticker.trim().toUpperCase()) ?? []);
-      const saved = new Set(overview?.watchlist.map(symbol => symbol.trim().toUpperCase()) ?? []);
-      const held = related.filter(symbol => positions.has(symbol));
-      const watched = related.filter(symbol => saved.has(symbol) && !positions.has(symbol));
+      const personal = personalNewsMatches(story, overview);
       const edition = typeof analysis.edition === "string";
       const links = Array.isArray(analysis.edition_links)
         ? analysis.edition_links.filter((link): link is string => typeof link === "string" && /^https?:\/\//i.test(link))
@@ -440,9 +436,15 @@ function NewsScreen({ stories, overview, exchanges, onSelect, cursor, paging, lo
           : <p>{story.summary}</p>}
         <div className="ticker-row">{related.slice(0, 5).map(symbol =>
           <button type="button" className="ticker-link" key={symbol} onClick={() => onSelect(symbol)}>{symbol} <ChevronRight size={12}/></button>)}</div>
-        {(held.length > 0 || watched.length > 0) && <p className="news-impact"><b>Почему вы видите эту новость</b>
-          {[held.length ? `В портфеле: ${held.join(", ")}` : "", watched.length ? `В избранном: ${watched.join(", ")}` : ""].filter(Boolean).join(" · ")}
-        </p>}
+        {personal.length > 0 && <div className="news-personal">
+          <h3>Почему вы видите эту новость</h3>
+          <ul>{personal.map(match => <li key={match.symbol}>
+            <button type="button" className="text-action" onClick={() => onSelect(match.symbol)}>{match.symbol}</button>
+            <span>{[match.held ? "В портфеле" : "", match.watched ? "В избранном" : "",
+              match.primary ? "Основной тикер публикации" : "Связанный тикер по оценке TRIADA"].filter(Boolean).join(" · ")}</span>
+          </li>)}</ul>
+          {personal.some(match => match.held) && <button className="text-action" onClick={openPortfolio}>Открыть портфель<ChevronRight size={14}/></button>}
+        </div>}
         {explanation && <p className="news-impact"><b>Оценка влияния</b> {explanation}</p>}
         {edition ? links.map(link => <a key={link} className="event-more" href={link} target="_blank" rel="noopener noreferrer">
           {editionSourceLabel(link)} <ChevronRight size={16} /></a>) : sourceUrl ? <a className="event-more" href={sourceUrl} target="_blank" rel="noopener noreferrer">
@@ -835,7 +837,7 @@ function App() {
         {screen === "group" && <GroupEditionsScreen initData={initData} initialEdition={initialEdition}
           preview={preview} selectAsset={selectAsset} onBack={() => open(groupOrigin)}
           backLabel={groupOrigin === "home" ? "К обзору" : groupOrigin === "analytics" ? "К аналитике" : "К новостям"}/>}
-        {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} exchanges={exchanges} onSelect={selectAsset} cursor={cursor} paging={paging} loadOlder={refresh}/> :
+        {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} exchanges={exchanges} onSelect={selectAsset} openPortfolio={() => open("portfolio")} cursor={cursor} paging={paging} loadOlder={refresh}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => void refresh()}>Повторить</button>
           </>}</div>)}

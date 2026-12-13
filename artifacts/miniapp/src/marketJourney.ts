@@ -16,11 +16,21 @@ export function affectedSymbols(story: NewsStory) {
   return [...new Set([story.analysis?.ticker, ...affected].map(assetSymbol).filter((value): value is string => value != null))];
 }
 
+export function personalNewsMatches(story: NewsStory, overview: PersonalOverview | null) {
+  const primary = assetSymbol(story.analysis?.ticker);
+  const positions = new Set(overview?.portfolio.map(position => assetSymbol(position.ticker)));
+  const watchlist = new Set(overview?.watchlist.map(assetSymbol));
+  return affectedSymbols(story).flatMap(symbol => {
+    const held = positions.has(symbol);
+    const watched = watchlist.has(symbol);
+    return held || watched ? [{ symbol, held, watched, primary: symbol === primary }] : [];
+  });
+}
+
 export type NewsFilter = "all" | "watchlist" | "portfolio";
 
 export function filterStories(stories: NewsStory[], filter: NewsFilter, overview: PersonalOverview | null) {
   if (filter === "all") return stories;
-  const items = filter === "watchlist" ? overview?.watchlist : overview?.portfolio.map(position => position.ticker);
-  const symbols = new Set((items ?? []).map(assetSymbol));
-  return stories.filter(story => affectedSymbols(story).some(symbol => symbols.has(symbol)));
+  return stories.filter(story => personalNewsMatches(story, overview).some(match =>
+    filter === "portfolio" ? match.held : match.watched));
 }
