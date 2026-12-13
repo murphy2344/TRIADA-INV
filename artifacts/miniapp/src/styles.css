@@ -847,3 +847,49 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .session-gaps summary { cursor: pointer; min-height: 36px; align-content: center; }
 .session-gaps ul { margin-block: 4px; padding-inline-start: 20px; font-variant-numeric: tabular-nums; }
 .session-gaps li { margin-block: 5px; }
+
+.app-masthead { position: sticky; top: 0; z-index: 20; }
+.app-masthead .demo-banner, .app-masthead .topbar { position: relative; top: auto; }
+.market-ticker {
+  display: flex;
+  width: min(100%, 760px);
+  margin-inline: auto;
+  padding-inline: clamp(12px, 3vw, 26px);
+  background: #080809;
+  border-bottom: 1px solid var(--line);
+}
+.market-ticker-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.market-ticker-viewport::-webkit-scrollbar { display: none; }
+.market-ticker-track, .market-ticker-group { display: flex; width: max-content; }
+.market-ticker-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 7px;
+  width: 154px;
+  min-height: 56px;
+  padding: 5px 9px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-inline-end: 1px solid var(--line);
+  cursor: pointer;
+  text-align: start;
+}
+.market-ticker-item:focus-visible, .market-ticker-motion:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.ticker-item-number { display: grid; gap: 2px; min-width: 0; font-variant-numeric: tabular-nums; }
+.ticker-item-number b { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ticker-item-number strong { font-size: 12px; white-space: nowrap; }
+.ticker-item-move { font-size: 10px; white-space: nowrap; color: var(--muted); }
+.ticker-item-move small { color: var(--muted); font-size: 9px; }
+.ticker-item-move--up { color: var(--green); }
+.ticker-item-move--down { color: var(--red); }
+.market-ticker-item .sparkline { margin: 0; height: 23px; }
+.market-ticker-motion { border: 0; flex: 0 0 34px; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 0; }
+@media (prefers-reduced-motion: reduce) { .market-ticker-motion { display: none; } }

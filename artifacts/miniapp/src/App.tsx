@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
+import { MarketTicker } from "./MarketTicker";
+import { Sparkline } from "./Sparkline";
 import { EditionReport, sectorLabel } from "./EditionReport";
 import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
 import { MarketDirectory } from "./MarketDirectory";
@@ -77,6 +79,15 @@ const quotes: MarketQuote[] = [
   { symbol: "BTC", name: "Bitcoin", price: "$92 418", change: "−1.26%", tone: "negative" },
 ];
 
+const previewTickerQuotes: LiveQuote[] = [
+  { symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717, 721, 720, 722, 724.36], currency: "USD" },
+  { symbol: "AAPL", price: 284.31, change_pct: 1.18, history: [279, 277.8, 278.5, 281, 282.3, 284.31], currency: "USD" },
+  { symbol: "QQQ", price: 640.57, change_pct: 1.26, history: [632, 634, 637, 635, 638, 640.57], currency: "USD" },
+  { symbol: "MSFT", price: 403.42, change_pct: -0.62, history: [406, 408, 407, 404, 405, 403.42], currency: "USD" },
+  { symbol: "NVDA", price: 129.86, change_pct: -0.77, history: [131, 132, 130, 132, 130, 129.86], currency: "USD" },
+  { symbol: "BTC-USD", price: 48593.71, change_pct: -1.26, history: [49214, 49100, 49255, 48920, 48560, 48593.71], currency: "USD" },
+];
+
 const nav: Array<{ id: PrimaryScreen; label: string; icon: typeof Home }> = [
   { id: "home", label: "Обзор", icon: Home },
   { id: "markets", label: "Рынки", icon: LineChart },
@@ -122,20 +133,6 @@ function SectionHeader({ title, action }: { title: string; action?: ReactNode })
   );
 }
 
-function Sparkline({ values }: { values: number[] }) {
-  const clean = values.filter(Number.isFinite);
-  if (clean.length < 2) return null;
-  const min = Math.min(...clean), span = Math.max(...clean) - min;
-  const negative = clean.at(-1)! < clean[0];
-  const points = clean.map((value, index) => {
-    const x = 1 + index / (clean.length - 1) * 118;
-    const y = span ? 25 - (value - min) / span * 20 : 15;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(" ");
-  return <svg className="sparkline" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true">
-    <polyline points={points} className={negative ? "line-red" : "line-green"}/>
-  </svg>;
-}
 
 function MarketChart({ values, loading }: { values?: number[]; loading: boolean }) {
   const clean = (values ?? []).filter(Number.isFinite);
@@ -738,7 +735,6 @@ function App() {
         setAuthStatus("ready");
         Promise.allSettled([
           getPersonalOverview(webApp.initData, controller.signal).then(setOverview),
-          getMarket(webApp.initData, [], "5d", controller.signal).then(result => setLiveQuotes(result.quotes)),
           getTrackRecord(webApp.initData, controller.signal).then(result => setTrackRecord({ stats: result.stats, categories: result.categories, records: result.records })),
         ]).catch(() => undefined);
       })
@@ -748,6 +744,29 @@ function App() {
       });
     return () => controller.abort();
   }, [preview, webApp]);
+
+  useEffect(() => {
+    if (preview || authStatus !== "ready") return;
+    let active: AbortController | null = null;
+    let lastAttempt = -Infinity;
+    const refresh = () => {
+      if (document.hidden || active || performance.now() - lastAttempt < 180_000) return;
+      lastAttempt = performance.now();
+      const request = new AbortController();
+      active = request;
+      void getMarket(initData, [], "5d", request.signal).then(result => {
+        if (!request.signal.aborted && result.quotes.length) setLiveQuotes(result.quotes);
+      }).catch(() => undefined).finally(() => { active = null; });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 180_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [authStatus, initData, preview]);
 
   useEffect(() => {
     if (preview || authStatus !== "ready") return;
@@ -822,7 +841,7 @@ function App() {
     open("group");
   };
   const selectAsset = (ticker: string) => {
-    setAsset(null);
+    if (ticker !== selectedTicker) setAsset(null);
     setAssetPeriod("1d");
     setSelectedTicker(ticker);
     setMarketDetail(true);
@@ -853,6 +872,13 @@ function App() {
       open: 278, high: 284.71, low: 277.4, volume: 15_400_000 };
     previewAsset.day_change_pct = (284.31 / 281 - 1) * 100;
   }
+  const previewSelectedQuote = preview ? previewTickerQuotes.find(quote => quote.symbol === selectedTicker) : undefined;
+  const previewTickerAsset: AssetDetail | null = previewSelectedQuote ? {
+    ...previewSelectedQuote, name: previewSelectedQuote.symbol, exchange: "", currency: "USD",
+    market_cap: null, trailing_pe: null, forward_pe: null, fifty_two_week_low: null,
+    fifty_two_week_high: null, volume: null, sector: "", industry: "",
+    beta: null, recommendation: "", target_mean_price: null,
+  } : null;
   const newsOverview: PersonalOverview | null = preview ? {
     as_of: "", watchlist: previewFavorites, portfolio: previewHoldings,
     alerts: [], truncated: { watchlist: false, portfolio: false, alerts: false },
@@ -861,12 +887,15 @@ function App() {
 
   return (
     <div className="app-shell">
-      {demoData && <div className="demo-banner">ДЕМО-РЕЖИМ · ЦИФРЫ НЕ ЯВЛЯЮТСЯ РЫНОЧНЫМИ ДАННЫМИ</div>}
-      <header className="topbar">
-        <button className="brand" onClick={() => open("home")}><TriangleLogo/></button>
-        <span className="screen-title">{screenTitles[screen]}</span>
-        <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
-      </header>
+      <div className="app-masthead">
+        {demoData && <div className="demo-banner">ДЕМО-РЕЖИМ · ЦИФРЫ НЕ ЯВЛЯЮТСЯ РЫНОЧНЫМИ ДАННЫМИ</div>}
+        <header className="topbar">
+          <button className="brand" onClick={() => open("home")}><TriangleLogo/></button>
+          <span className="screen-title">{screenTitles[screen]}</span>
+          <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
+        </header>
+        <MarketTicker quotes={preview ? previewTickerQuotes : liveQuotes} onSelect={selectAsset}/>
+      </div>
       <main className="content screen-enter" data-screen={screen} key={screen}>
         {screen === "home" && <HomeScreen open={open} openEdition={openEdition} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
           ? { ...previewAsset, symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717.2, 720, 719.5, 720.7, 722.1, 721.4, 724.36], interval: "5m" }
@@ -878,7 +907,7 @@ function App() {
               onFavorite={changeFavorite} onSelect={selectAsset} onAnalytics={() => open("analytics")}/>
           </div>
           {marketDetail && <MarketsScreen key={selectedTicker}
-            asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : null)} ticker={selectedTicker}
+            asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : previewTickerAsset)} ticker={selectedTicker}
             period={assetPeriod} loading={assetLoading} onBack={() => setMarketDetail(false)}
             onPeriod={setAssetPeriod} openAlerts={() => { setAlertTicker(selectedTicker); setScreen("alerts"); }}
             initData={initData} preview={preview} onSelect={selectAsset} stories={stories}/>}
