@@ -770,6 +770,9 @@ def get_price_metrics(
     entry_time: str | None = None,
     recommendation: str = "long",
     horizon_hours: int = 24,
+    *,
+    benchmark: str | None = None,
+    benchmark_cache: dict | None = None,
 ) -> dict | None:
     """Return PnL and adverse price movement only since a signal was posted."""
     from datetime import datetime, timedelta, timezone
@@ -807,7 +810,9 @@ def get_price_metrics(
         closes = data["Close"].dropna()
         if closes.empty:
             return None
-        current = float(closes.iloc[-1])
+        current = _valid_quote_price(closes.iloc[-1])
+        if current is None:
+            return None
         lows = data["Low"] if "Low" in data.columns else data["Close"]
         highs = data["High"] if "High" in data.columns else data["Close"]
         if str(recommendation).lower() == "short":
@@ -818,15 +823,54 @@ def get_price_metrics(
             adverse_moves = [(float(value) - entry_price) / entry_price * 100
                              for value in lows.dropna().tolist()]
         max_adverse = min([0.0, *adverse_moves])
-        return {
+        result = {
             "price_after": current,
             "evaluated_at": (closes.index[-1] + bar_length).isoformat(),
             "pnl_percent": (current - entry_price) / entry_price * 100,
             "max_drawdown_percent": max_adverse,
         }
+        if benchmark:
+            try:
+                result.update(_benchmark_comparison(
+                    benchmark, data, closes, current, str(recommendation).lower() == "short", benchmark_cache,
+                ))
+            except Exception as exc:
+                logger.warning("Track Record benchmark unavailable (%s): %s", benchmark, type(exc).__name__)
+        return result
     except Exception as exc:
         logger.error("get_price_metrics error (%s): %s", ticker, exc)
         return None
+
+
+def _benchmark_comparison(symbol, asset_bars, asset_closes, asset_exit, short, cache=None):
+    # Compare identical clock times. A previous close, adjacent session or
+    # nearest available bar would silently change the comparison horizon.
+    start, end = asset_closes.index[0], asset_closes.index[-1]
+    if cache is not None and symbol in cache:
+        reference = cache[symbol]
+    else:
+        reference = _fetch_yfinance_history(symbol, period="1mo", interval="1h", auto_adjust=False)
+        if cache is not None:
+            cache[symbol] = reference
+    if reference is None or reference.empty or "Open" not in reference or "Close" not in reference:
+        return {}
+    reference = reference.copy(deep=False)
+    reference.index = reference.index.tz_localize("UTC") if reference.index.tz is None else reference.index.tz_convert("UTC")
+    if start not in reference.index or end not in reference.index or "Open" not in asset_bars:
+        return {}
+    asset_open = _valid_quote_price(asset_bars.at[start, "Open"])
+    ref_open = _valid_quote_price(reference.at[start, "Open"])
+    ref_close = _valid_quote_price(reference.at[end, "Close"])
+    if asset_open is None or ref_open is None or ref_close is None:
+        return {}
+    direction = -1 if short else 1
+    asset_pct = direction * (asset_exit / asset_open - 1) * 100
+    benchmark_pct = direction * (ref_close / ref_open - 1) * 100
+    return {
+        "benchmark_symbol": symbol, "benchmark_pnl_percent": benchmark_pct,
+        "matched_excess_percent": asset_pct - benchmark_pct,
+        "benchmark_start": start.isoformat(),
+    }
 
 
 def get_sparkline_data(ticker_raw: str, period: str = "5d", *, interval: str = "1h") -> dict | None:

@@ -332,6 +332,27 @@ def fetch_news(limit_per_feed: int = 3) -> list:
     return result
 
 
+def _news_timestamp(value):
+    try:
+        timestamp = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return timestamp if timestamp.tzinfo is not None else timestamp.replace(tzinfo=timezone.utc)
+
+
+def fresh_breaking_candidates(items, *, now=None):
+    """Keep delayed and undated inventory in the archive and digest path."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=30)
+    picked = []
+    for item in items:
+        published = _news_timestamp(item.get("published_at"))
+        seen = _news_timestamp(item.get("first_seen_at"))
+        if published is not None and cutoff <= published <= now and (seen is None or cutoff <= seen <= now):
+            picked.append(item)
+    return picked
+
+
 def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None) -> list:
     """Select a small, priority-ranked slice from the durable pending queue."""
     urgent_keywords = (
@@ -352,12 +373,8 @@ def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None
         score = 3 if any(word in headline for word in urgent_keywords) else (
             2 if any(word in headline for word in high_impact_keywords) else 0
         )
-        raw_timestamp = str(item.get("published_at") or "")
-        try:
-            observed = datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
-            if observed.tzinfo is None or observed > now:
-                observed = None
-        except ValueError:
+        observed = _news_timestamp(item.get("published_at"))
+        if observed and observed > now:
             observed = None
         tier = 2 if observed and observed >= fresh_after else 1 if observed else 0
         scored.append((tier, score, observed or datetime.min.replace(tzinfo=timezone.utc), item))

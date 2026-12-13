@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hmac
 import json
 import logging
 import os
@@ -64,6 +65,24 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             return _auth_error(exc)
 
         return jsonify({"ok": True, "user": public_user(user)}), 200
+
+    @app.post("/api/miniapp/pilot")
+    def miniapp_pilot_event():
+        try:
+            user = _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        payload = request.get_json(silent=True)
+        allowed = {"enrol": {""}, "visit": {""}, "leave": {""},
+                   "value": {"useful", "limited", "none"}, "pay": {"yes", "depends", "no"}}
+        if not isinstance(payload, dict) or set(payload) - {"event", "response"}:
+            return jsonify({"ok": False, "error": "invalid_pilot_event"}), 400
+        event, response = payload.get("event"), payload.get("response", "")
+        if not isinstance(event, str) or not isinstance(response, str) or response not in allowed.get(event, set()):
+            return jsonify({"ok": False, "error": "invalid_pilot_event"}), 400
+        participant = hmac.new(bot_token().encode(), f"triada-pilot-v1:{user['id']}".encode(), "sha256").hexdigest()[:24]
+        logger.info("PRODUCT_PILOT participant=%s event=%s response=%s", participant, event, response or "-")
+        return jsonify({"ok": True})
 
     @app.get("/api/miniapp/overview")
     def miniapp_overview():

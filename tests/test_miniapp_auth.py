@@ -197,6 +197,15 @@ class MiniAppAuthTests(unittest.TestCase):
                 self.assertEqual(response.json["portfolio"], [{"ticker": expected}])
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
 
+    def test_pilot_events_are_authenticated_and_whitelisted(self):
+        client = self.app().test_client()
+        path = "/api/miniapp/pilot"
+        self.assertEqual(client.post(path, json={"event": "visit"}).status_code, 401)
+        with patch("modules.miniapp_auth.time.time", return_value=NOW):
+            headers = {"X-Telegram-Init-Data": signed_init_data()}
+            self.assertEqual(client.post(path, headers=headers, json={"event": "visit", "position": "AAPL"}).status_code, 400)
+            self.assertEqual(client.post(path, headers=headers, json={"event": "pay", "response": "yes"}).status_code, 200)
+
     def test_overview_is_bounded(self):
         async def many_portfolio(_user_id):
             return [

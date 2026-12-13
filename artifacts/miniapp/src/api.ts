@@ -111,6 +111,8 @@ export interface SectorPerformance {
   observed_at?: string | null;
   source?: string | null;
   observation_kind?: "daily_bar" | "fallback_quote";
+  observation_status?: "available" | "stale" | "unknown";
+  last_completed_session?: string | null;
 }
 
 export interface TrackRecordItem {
@@ -130,10 +132,19 @@ export interface TrackRecordItem {
   posted_at: string;
   evaluated_at?: string | null;
   category: string;
+  benchmark_symbol?: string | null;
+  benchmark_start?: string | null;
+  benchmark_pnl_percent?: number | null;
+  matched_excess_percent?: number | null;
+  round_trip_cost_bps?: number | null;
+  net_pnl_percent?: number | null;
 }
 
 export interface TrackRecordData {
-  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number; legacy?: number };
+  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number; legacy?: number;
+    net_count?: number; avg_net_pct?: number | null; benchmark_count?: number; avg_excess_pct?: number | null;
+    calibration?: { range: string; count: number; mean_confidence_pct: number; hit_rate_pct: number }[];
+  };
   categories: Array<{ category: string; count: number; correct: number; accuracy_pct: number; avg_pnl: number }>;
   records: TrackRecordItem[];
 }
@@ -339,4 +350,11 @@ export async function getPortfolioValuation(initData: string, signal: AbortSigna
     positions.push(...page.positions);
   } while (positions.length < total);
   return { positions, total };
+}
+
+
+export function sendPilotEvent(initData: string, event: "enrol" | "visit" | "leave" | "value" | "pay", response = "") {
+  return apiRequest<{ ok: true }>("/api/miniapp/pilot", initData, {
+    method: "POST", body: JSON.stringify({ event, response }),
+  });
 }

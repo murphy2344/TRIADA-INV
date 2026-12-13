@@ -278,3 +278,30 @@ The displayed directional movement is before costs and has no benchmark
 adjustment. The readiness endpoint expires after three minutes without a
 successful storage probe. Render's actual HTTP health check configuration must
 point to that endpoint separately.
+
+### Audit acceptance checks
+
+- Breaking publishes source-dated candidates that are at most 30 minutes old
+  and that were first seen no earlier than 30 minutes ago, when that timestamp
+  is known. The two-item per-cycle publishing cap stays in place. Older or
+  undated material remains available to collection, archive and digest jobs.
+  Measure fresh detection-to-archive separately from pre-existing backlog and
+  reconcile with an authenticated Mini App observation for detection-to-screen.
+- Sector map staleness compares provider dates to the last completed regular
+  New York session. Older values are hidden from the main map and breadth
+  figures and remain readable in the source disclosure. Daily bars do not
+  imply live exchange quotes. Compare a sample against the displayed provider.
+- Track Record applies a hypothetical 20 basis point round-trip cost when
+  recording a new evaluation. This is a scenario, not recorded fills.
+  Supported instruments are compared with SPY or BTC-USD over identical
+  first complete bar open and last complete bar close. Short comparisons
+  reverse both directions. Missing benchmarks do not block the base result.
+  Do not restate old evaluated results as if these fields had been measured.
+  The confidence table compares recorded confidence with the directional hit
+  rate. It does not show calibrated forecasts or evidence of portfolio returns.
+- The opt-in pilot sits in Portfolio. PRODUCT_PILOT lines contain a namespaced
+  pseudonym and a fixed event/response only. Deduplicate visits per participant
+  per UTC day. Count visits and the last answer of participants between enrol
+  and leave. Device opt-out takes effect immediately on that device. Treat
+  willingness-to-pay responses as stated preference, not revenue. Do not mix
+  pilot metrics with actual positions or portfolio valuation.

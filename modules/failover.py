@@ -165,11 +165,18 @@ def row_map(image, table):
 
 def upgrade_checkpoint(table, image):
     """Project legacy recommendations into the additive evaluation schema."""
+    if table != "recommendations":
+        return image
+    from modules.track_record import EVALUATION_COLUMNS
+
     columns = image["columns"]
-    if table == "recommendations" and "evaluated_at" not in columns:
-        return {**image, "columns": [*columns, "evaluated_at"],
-                "rows": [[*row, None] for row in image["rows"]]}
-    return image
+    ordered = [column for column in columns if column not in EVALUATION_COLUMNS] + list(EVALUATION_COLUMNS)
+    if ordered == columns:
+        return image
+    offsets = {column: index for index, column in enumerate(columns)}
+    return {**image, "columns": ordered,
+            "rows": [[row[offsets[column]] if column in offsets else None for column in ordered]
+                     for row in image["rows"]]}
 
 
 async def apply_changes(pg, table, base, work):

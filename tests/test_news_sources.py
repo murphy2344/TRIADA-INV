@@ -112,6 +112,19 @@ class BreakingNewsQueueReuseTests(unittest.TestCase):
 
 
 class BreakingNewsPriorityTests(unittest.TestCase):
+    def test_urgent_lane_excludes_archive_and_bad_timestamps(self):
+        from datetime import datetime, timezone
+
+        now = datetime(2026, 12, 13, 7, tzinfo=timezone.utc)
+        items = [
+            {"id": "recent", "published_at": "2026-12-13T06:55:00Z", "first_seen_at": "2026-12-13T06:56:00Z"},
+            {"id": "old-source", "published_at": "2026-12-13T05:30:00Z"},
+            {"id": "old-queue", "published_at": "2026-12-13T06:59:00Z", "first_seen_at": "2026-12-13T06:00:00Z"},
+            {"id": "future", "published_at": "2026-12-13T07:01:00Z"},
+            {"id": "unknown"},
+        ]
+        self.assertEqual([x["id"] for x in news_sources.fresh_breaking_candidates(items, now=now)], ["recent"])
+
     def test_fresh_story_precedes_historical_urgent_story(self):
         from datetime import datetime, timedelta, timezone
 

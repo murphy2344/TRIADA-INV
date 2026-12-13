@@ -20,6 +20,24 @@ class AuditFindingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["pnl_percent"], 2)
         self.assertEqual(result["max_drawdown_percent"], -3)
 
+    def test_benchmark_uses_matching_bar_times_and_direction(self):
+        times = pd.date_range("2025-01-02T10:00:00Z", periods=4, freq="h")
+        asset = pd.DataFrame({"Open": [500, 100, 104, 120], "Close": [500, 104, 110, 125]}, index=times)
+        reference = pd.DataFrame({"Open": [12, 200, 202, 260], "Close": [12, 204, 206, 270]}, index=times)
+        for ref, available in ((reference, True), (reference.drop(times[2]), False)):
+            with self.subTest(available=available), patch.object(
+                charting, "_fetch_yfinance_history", side_effect=[asset, ref],
+            ):
+                result = charting.get_price_metrics("NVDA", 100, "2025-01-02T10:30:00Z", "short", 3, benchmark="SPY")
+                self.assertEqual(result["evaluated_at"], "2025-01-02T13:00:00+00:00")
+                if available:
+                    self.assertAlmostEqual(result["benchmark_pnl_percent"], -3)
+                    self.assertAlmostEqual(result["matched_excess_percent"], -7)
+                    self.assertEqual(result["benchmark_start"], "2025-01-02T11:00:00+00:00")
+                else:
+                    self.assertNotIn("benchmark_pnl_percent", result)
+                    self.assertAlmostEqual(result["pnl_percent"], 10)
+
     def test_price_alert_requires_recent_timestamped_observation(self):
         now = datetime.now(timezone.utc)
         valid = {"price": 101, "source": "Finnhub", "observed_at": now.isoformat()}
