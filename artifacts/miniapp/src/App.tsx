@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { initialiseTelegram, readLaunchTarget } from "./telegram";
 import triadaLogo from "./triada-logo.jpeg";
-import { MarketTicker } from "./MarketTicker";
+import { MarketTicker, tickerExtraSymbols, tickerOrder } from "./MarketTicker";
 import { Sparkline } from "./Sparkline";
 import { EditionReport, sectorLabel } from "./EditionReport";
 import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
@@ -86,6 +86,13 @@ const previewTickerQuotes: LiveQuote[] = [
   { symbol: "MSFT", price: 403.42, change_pct: -0.62, history: [406, 408, 407, 404, 405, 403.42], currency: "USD" },
   { symbol: "NVDA", price: 129.86, change_pct: -0.77, history: [131, 132, 130, 132, 130, 129.86], currency: "USD" },
   { symbol: "BTC-USD", price: 48593.71, change_pct: -1.26, history: [49214, 49100, 49255, 48920, 48560, 48593.71], currency: "USD" },
+  { symbol: "ETH-USD", price: 1465.96, change_pct: 1.20, history: [1449, 1452, 1450, 1459, 1462, 1465.96], currency: "USD" },
+  { symbol: "GLD", price: 355.80, change_pct: -0.75, history: [358, 356, 357, 355, 356, 355.80], currency: "USD" },
+  { symbol: "TLT", price: 89.44, change_pct: .32, history: [89.15, 89.29, 89.21, 89.35, 89.44], currency: "USD" },
+  { symbol: "^N225", price: 57564.61, change_pct: -3.76, history: [59815, 59603, 58501, 58994, 57564.61] },
+  { symbol: "EURUSD=X", price: 1.1577, change_pct: .19, history: [1.1555, 1.154, 1.1561, 1.1577], currency: "USD" },
+  { symbol: "AMZN", price: 226.04, change_pct: .17, history: [225.66, 225.74, 226.31, 226.04], currency: "USD" },
+  { symbol: "SOL-USD", price: 73.11, change_pct: -1.40, history: [74.15, 74.38, 73.76, 73.11], currency: "USD" },
 ];
 
 const nav: Array<{ id: PrimaryScreen; label: string; icon: typeof Home }> = [
@@ -116,8 +123,10 @@ function parseLaunchTarget(target: string | null): Screen {
   return "home";
 }
 
-function TriangleLogo() {
-  return <span className="triangle-logo"><img src={triadaLogo} alt="TRIADA INVESTING" /></span>;
+function TriangleLogo({ markOnly = false }: { markOnly?: boolean }) {
+  return <span className={markOnly ? "triangle-logo triangle-logo--mark" : "triangle-logo"}>
+    <img src={triadaLogo} alt={markOnly ? "" : "TRIADA INVESTING"} />
+  </span>;
 }
 
 function Change({ tone, children }: { tone: Tone; children: ReactNode }) {
@@ -702,7 +711,21 @@ function App() {
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [overview, setOverview] = useState<PersonalOverview | null>(null);
   const [liveQuotes, setLiveQuotes] = useState<LiveQuote[]>([]);
+  const [tickerExtras, setTickerExtras] = useState<LiveQuote[]>([]);
   const [benchmark, setBenchmark] = useState<AssetDetail | null>(null);
+  const tapeQuotes = useMemo(() => {
+    const bySymbol = new Map((preview ? previewTickerQuotes : [...tickerExtras, ...liveQuotes])
+      .map(quote => [quote.symbol, quote]));
+    if (!preview && benchmark?.source && benchmark.observed_at && !bySymbol.has(benchmark.symbol)) {
+      bySymbol.set(benchmark.symbol, { ...benchmark, change_pct: null });
+    }
+    const ordered = tickerOrder.flatMap(symbol => {
+      const quote = bySymbol.get(symbol);
+      bySymbol.delete(symbol);
+      return quote ? [quote] : [];
+    });
+    return [...ordered, ...bySymbol.values()];
+  }, [benchmark, liveQuotes, preview, tickerExtras]);
   const [chartLoading, setChartLoading] = useState(!preview);
   const [trackRecord, setTrackRecord] = useState<TrackRecordData | null>(null);
   const [sectors, setSectors] = useState<SectorPerformance[]>([]);
@@ -749,14 +772,23 @@ function App() {
     if (preview || authStatus !== "ready") return;
     let active: AbortController | null = null;
     let lastAttempt = -Infinity;
+    let lastExtrasAttempt = -Infinity;
     const refresh = () => {
       if (document.hidden || active || performance.now() - lastAttempt < 180_000) return;
       lastAttempt = performance.now();
       const request = new AbortController();
       active = request;
-      void getMarket(initData, [], "5d", request.signal).then(result => {
+      const overviewQuotes = getMarket(initData, [], "5d", request.signal).then(result => {
         if (!request.signal.aborted && result.quotes.length) setLiveQuotes(result.quotes);
-      }).catch(() => undefined).finally(() => { active = null; });
+      });
+      const requests = [overviewQuotes];
+      if (lastAttempt - lastExtrasAttempt >= 360_000) {
+        lastExtrasAttempt = lastAttempt;
+        requests.push(getMarket(initData, tickerExtraSymbols, "5d", request.signal, "catalog").then(result => {
+          if (!request.signal.aborted && result.quotes.length) setTickerExtras(result.quotes);
+        }));
+      }
+      void Promise.allSettled(requests).finally(() => { active = null; });
     };
     refresh();
     const timer = window.setInterval(refresh, 180_000);
@@ -890,11 +922,11 @@ function App() {
       <div className="app-masthead">
         {demoData && <div className="demo-banner">ДЕМО-РЕЖИМ · ЦИФРЫ НЕ ЯВЛЯЮТСЯ РЫНОЧНЫМИ ДАННЫМИ</div>}
         <header className="topbar">
-          <button className="brand" onClick={() => open("home")}><TriangleLogo/></button>
+          <button className="brand" onClick={() => open("home")} aria-label="TRIADA INVESTING · Обзор"><TriangleLogo markOnly/></button>
           <span className="screen-title">{screenTitles[screen]}</span>
           <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
         </header>
-        <MarketTicker quotes={preview ? previewTickerQuotes : liveQuotes} onSelect={selectAsset}/>
+        <MarketTicker quotes={tapeQuotes} onSelect={selectAsset}/>
       </div>
       <main className="content screen-enter" data-screen={screen} key={screen}>
         {screen === "home" && <HomeScreen open={open} openEdition={openEdition} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
