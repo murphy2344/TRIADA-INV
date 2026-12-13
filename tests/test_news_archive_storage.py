@@ -27,6 +27,9 @@ class FakeCursor:
     async def __aexit__(self, exc_type, exc, tb):
         return False
 
+    async def fetchone(self):
+        return next(iter(self.database.rows), None)
+
     async def fetchall(self):
         return self.database.rows
 
@@ -167,11 +170,14 @@ class NewsArchiveStorageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_processing_result_is_saved_as_unicode_json(self):
         db = FakeDatabase()
+        db.rows = [("news-1",)]
         analysis = {"summary": "ФРС сохранила ставку", "confidence": 0.82}
         with patch.object(storage.db_compat, "connect", return_value=db):
-            await storage.update_news_processing(
+            changed = await storage.update_news_processing(
                 "news-1", "analyzed", analysis=analysis, post_type="BREAKING"
             )
+
+        self.assertTrue(changed)
 
         self.assertTrue(db.committed)
         sql, params = db.statements[0]
@@ -187,7 +193,7 @@ class PendingNewsQueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_pending_news_restores_source_provenance(self):
         db = FakeDatabase()
         db.rows = [("news-2", "Fed decision", "Publisher", "https://example.com/2",
-                    "Summary", "2026-10-31T12:00:00+00:00", 2, '["Publisher A", "Publisher B"]', 1, None)]
+                    "Summary", "2026-10-31T12:00:00+00:00", 2, '["Publisher A", "Publisher B"]', 1, None, "2026-10-31T12:06:00+00:00")]
         with patch.object(storage.db_compat, "connect", return_value=db):
             items = await storage.get_pending_news(limit=25)
         self.assertIn("published_at DESC", db.statements[0][0])
@@ -196,6 +202,7 @@ class PendingNewsQueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(items[0]["source_count"], 2)
         self.assertEqual(items[0]["corroborating_sources"], ["Publisher A", "Publisher B"])
         self.assertEqual(items[0]["retry_count"], 1)
+        self.assertEqual(items[0]["first_seen_at"], "2026-10-31T12:06:00+00:00")
         query, params = db.statements[0]
         self.assertIn("processing_status = 'failed'", query)
         self.assertIn("COALESCE(retry_count, 0) < 10", query)

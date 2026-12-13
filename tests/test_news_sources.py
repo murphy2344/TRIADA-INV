@@ -112,6 +112,18 @@ class BreakingNewsQueueReuseTests(unittest.TestCase):
 
 
 class BreakingNewsPriorityTests(unittest.TestCase):
+    def test_fresh_story_precedes_historical_urgent_story(self):
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        items = [
+            {"id": "historical", "title": "BREAKING: Central bank emergency",
+             "published_at": (now - timedelta(hours=4)).isoformat()},
+            {"id": "fresh", "title": "Company updates its guidance",
+             "published_at": (now - timedelta(minutes=5)).isoformat()},
+        ]
+        self.assertEqual(news_sources.fetch_breaking_news(1, items)[0]["id"], "fresh")
+
     def test_urgent_news_is_prioritized_over_routine_earnings(self):
         items = [
             {'id': 'routine', 'title': 'Company reports quarterly earnings', 'summary': '', 'published_at': '2026-10-31T11:00:00Z'},

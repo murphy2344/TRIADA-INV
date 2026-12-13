@@ -206,10 +206,11 @@ async def sectors() -> list[dict[str, Any]]:
                 continue
             latest = await asyncio.to_thread(_latest_quote, ticker)
             if latest and latest[1] is not None:
-                price, daily_change, observed_at, _ = latest
+                price, daily_change, observed_at, provider = latest
                 results.append({
                     "symbol": ticker, "name": name, "price": price,
                     "change_pct": daily_change, "week_change_pct": None, "observed_at": observed_at,
+                    "source": provider, "observation_kind": "fallback_quote",
                 })
         return sorted(results, key=lambda item: item["change_pct"], reverse=True)
 

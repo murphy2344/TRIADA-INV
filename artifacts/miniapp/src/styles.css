@@ -819,3 +819,7 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .sector-mosaic-caption i[data-direction="up"] { background: #689c7e; }
 .sector-mosaic-caption p { flex-basis: 100%; margin: 0; }
 @media (prefers-reduced-motion: reduce) { button.sector-mosaic-tile { transition: none; } }
+
+.sector-source-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.sector-source-list li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 6px 0; font-size: 12px; }
+.sector-source-list span { color: var(--muted); }
