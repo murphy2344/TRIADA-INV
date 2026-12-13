@@ -8,7 +8,8 @@ from datetime import date, datetime, timezone
 
 import requests
 
-from modules import miniapp_market
+from config.config import FINNHUB_API_KEY
+from modules import miniapp_chart, miniapp_history, miniapp_market
 
 logger = logging.getLogger(__name__)
 
@@ -192,15 +193,93 @@ def _sec_reports(ticker):
         _SEC_LOCK.release()
 
 
+def _daily_research(ticker):
+    bars = miniapp_chart.history(ticker, "2y", "1d")
+    source = "Yahoo Finance"
+    if len(bars) < 20:
+        _, fallback, fallback_source, _ = miniapp_history.fallback(
+            ticker, "2y", "1d", miniapp_market._cached,
+        )
+        if len(fallback) > len(bars):
+            bars, source = fallback, fallback_source
+    closes = [bar["close"] for bar in bars]
+    if not closes:
+        return {"metrics": {}}
+
+    metrics = {f"sma_{window}": sum(closes[-window:]) / window
+               for window in (20, 50, 200) if len(closes) >= window}
+    if len(closes) >= 15:
+        changes = [right - left for left, right in zip(closes[-15:-1], closes[-14:])]
+        gains = sum(max(change, 0) for change in changes)
+        losses = sum(max(-change, 0) for change in changes)
+        if gains + losses:
+            metrics["rsi"] = 100 * gains / (gains + losses)
+    if len(closes) >= 252 and (high := max(closes[-252:])) > 0:
+        metrics["distance_from_high"] = (closes[-1] / high - 1) * 100
+    volumes = [bar.get("volume") for bar in bars[-20:]]
+    if not ticker.startswith("^") and len(volumes) == 20 and all(value is not None for value in volumes):
+        average = sum(volumes) / 20
+        if average > 0:
+            metrics["volume_ratio"] = volumes[-1] / average
+    return {"metrics": metrics, "source": source, "observed_at": bars[-1]["session_date"]}
+
+
+def _finnhub_research(ticker, endpoint):
+    if not FINNHUB_API_KEY or not re.fullmatch(r"[A-Z]{1,6}", ticker):
+        return []
+    try:
+        response = requests.get(
+            f"https://finnhub.io/api/v1/stock/{endpoint}",
+            params={"symbol": ticker}, headers={"X-Finnhub-Token": FINNHUB_API_KEY}, timeout=5,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        return payload if isinstance(payload, list) else []
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("Finnhub %s unavailable for %s: %s", endpoint, ticker, type(exc).__name__)
+        return []
+
+
+def _analyst_research(ticker):
+    info = miniapp_market._cached(
+        f"asset-info:{ticker}", 900, lambda: miniapp_market.charting._fetch_yfinance_info(ticker),
+    ) or {}
+    fields = {
+        "target_mean": "targetMeanPrice", "target_low": "targetLowPrice", "target_high": "targetHighPrice",
+        "number_of_analysts": "numberOfAnalystOpinions",
+    }
+    metrics = {key: value for key, field in fields.items()
+               if (value := miniapp_market._finite(info.get(field))) is not None and value > 0}
+    if any(key.startswith("target_") for key in metrics):
+        return {"metrics": metrics, "source": "Yahoo Finance", "currency": info.get("currency")}
+
+    ratings = []
+    fields = {
+        "strong_buy": "strongBuy", "buy": "buy", "hold": "hold", "sell": "sell",
+        "strong_sell": "strongSell",
+    }
+    for row in _finnhub_research(ticker, "recommendation"):
+        if not isinstance(row, dict) or row.get("symbol") != ticker:
+            continue
+        period = str(row.get("period", ""))
+        try:
+            date.fromisoformat(period)
+        except ValueError:
+            continue
+        counts = {key: miniapp_market._finite(row.get(field)) for key, field in fields.items()}
+        if any(value is None or value < 0 or not value.is_integer() for value in counts.values()):
+            continue
+        if sum(counts.values()) > 0:
+            ratings.append((period, counts))
+    if ratings:
+        period, counts = max(ratings, key=lambda rating: rating[0])
+        return {"metrics": counts, "source": "Finnhub", "observed_at": period, "ratings": True}
+    return {"metrics": metrics, "source": "Yahoo Finance" if metrics else None}
+
+
 async def _research(ticker, section):
     if section == "technical":
-        from modules import market_screener
-
-        metrics = await market_screener._fetch_ticker_technical(ticker, "2y")
-        fields = ["rsi", "sma_20", "sma_50", "sma_200", "distance_from_high"]
-        if not ticker.startswith("^"):
-            fields.append("volume_ratio")
-        return {"metrics": {key: miniapp_market._finite(metrics.get(key)) for key in fields} if metrics else {}}
+        return await asyncio.to_thread(_daily_research, ticker)
     if section == "context":
         if ticker == "SPY":
             return {"benchmark": "^GSPC"}
@@ -212,20 +291,25 @@ async def _research(ticker, section):
     if section == "calendar":
         from modules import econ_calendar
 
-        events = await asyncio.to_thread(econ_calendar.fetch_upcoming, 14)
-        return {"events": [{"name": event["name"], "date": event["date"].isoformat()} for event in events[:20]]}
-    from modules import fundamentals
-
+        events = await asyncio.to_thread(econ_calendar.upcoming_macro_events, 14)
+        return {"events": [{**event, "date": event["date"].isoformat()} for event in events[:20]]}
+    if section == "analysts":
+        return await asyncio.to_thread(_analyst_research, ticker)
     if section == "peers":
-        peers = await fundamentals.fetch_peers(ticker)
+        peers = await asyncio.to_thread(_finnhub_research, ticker, "peers")
+        symbols = list(dict.fromkeys(symbol for symbol in peers
+                                    if isinstance(symbol, str) and symbol != ticker
+                                    and re.fullmatch(r"[A-Z0-9.-]{1,15}", symbol)))[:6]
+        if symbols:
+            return {"peers": [{"symbol": symbol, "name": symbol, "pe_ratio": None} for symbol in symbols],
+                    "source": "Finnhub"}
+        from modules import fundamentals
+
+        comparison = await fundamentals.fetch_peers(ticker)
         return {"peers": [{
             "symbol": item["symbol"], "name": item["name"],
             "pe_ratio": miniapp_market._finite(item.get("pe_ratio")),
-        } for item in (peers or {}).get("peers", [])]}
-    if section == "analysts":
-        data = await fundamentals.fetch_analysts(ticker) or {}
-        return {"metrics": {key: miniapp_market._finite(data.get(key))
-                            for key in ("target_mean", "target_low", "target_high", "number_of_analysts")}}
+        } for item in (comparison or {}).get("peers", [])], "source": "Yahoo Finance" if comparison else None}
 
     reports, earnings = await asyncio.gather(
         asyncio.to_thread(_sec_reports, ticker),

@@ -368,9 +368,18 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
         <AssetResearch key={tab} ticker={ticker} section={tab} initData={initData} preview={preview} onSelect={onSelect}/>}
       {tab === "context" && relatedNews.length > 0 && <section className="panel thesis-card">
         <h3>Новости по инструменту</h3>
-        {relatedNews.map(story => <div key={story.id} className="terminal-news">
-          <strong>{story.title}</strong><p>{story.summary}</p>
-        </div>)}
+        {relatedNews.map(story => {
+          const edition = typeof story.analysis?.edition === "string" ? story.analysis.edition
+            : story.id.startsWith("digest:TRACK_RECORD:") ? "TRACK_RECORD" : "";
+          return <article key={story.id} className="terminal-news">
+            <strong>{story.title}</strong>
+            {story.published_at && <time className="source" dateTime={story.published_at}>
+              {new Date(story.published_at).toLocaleDateString("ru-RU")}
+            </time>}
+            {edition ? <EditionReport body={story.summary} edition={edition} title={story.title} onSelect={onSelect} symbols={newsAliases}/>
+              : <p>{story.summary}</p>}
+          </article>;
+        })}
       </section>}
     </>
   );
@@ -384,6 +393,11 @@ const previewStories: NewsStory[] = [{
   id: "preview-spy", title: "Пример новости рынка США", summary: "Эта карточка связана с фондом SPY.",
   source: "Демонстрация", url: "", published_at: "", source_count: 1, status: "preview",
   analysis: { ticker: "SPY", impact_level: "medium" },
+}, {
+  id: "preview-track-record", title: "Итоги торговых сигналов",
+  summary: "🎯 СВЕРКА РЕЗУЛЬТАТОВ СИГНАЛОВ ✅ SPY — Лонг · горизонт 48 ч Цена входа: 703.50 → итог: 705.37 (доходность по направлению: +0.27%) ❌ NVDA — Шорт · горизонт 48 ч Цена входа: 125.57 → итог: 127.44 (доходность по направлению: -1.49%) #ТрекРекорд",
+  source: "Демонстрация", url: "", published_at: "2026-12-11T21:00:00Z", source_count: 1, status: "preview",
+  analysis: { edition: "TRACK_RECORD", affected_assets: ["SPY", "NVDA"] },
 }];
 
 function editionSourceLabel(link: string) {

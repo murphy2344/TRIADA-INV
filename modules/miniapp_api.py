@@ -172,6 +172,10 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
         except Exception as exc:
             logger.warning("Mini App terminal section %s unavailable: %s", section, type(exc).__name__)
             return jsonify({"ok": False, "error": "data_temporarily_unavailable"}), 503
+        if section in {"technical", "analysts", "calendar", "peers"}:
+            values = data.get("metrics") or data.get("events") or data.get("peers") or []
+            logger.info("Mini App research section=%s symbol=%s source=%s count=%d",
+                        section, symbol, data.get("source") or "—", len(values))
         return jsonify({"ok": True, **data})
 
     @app.get("/api/miniapp/asset/<path:ticker>")

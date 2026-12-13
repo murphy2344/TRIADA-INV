@@ -11,7 +11,9 @@ Curated список ключевых релизов — их release_id про�
 """
 import logging
 import datetime
+import re
 import requests
+from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from config.config import FRED_API_KEY
 
@@ -35,7 +37,7 @@ def fetch_upcoming(days_ahead: int = 14) -> list[dict]:
     if not FRED_API_KEY:
         return []
 
-    today = datetime.date.today()
+    today = datetime.datetime.now(ZoneInfo("America/New_York")).date()
     horizon = today + datetime.timedelta(days=days_ahead)
     results = []
 
@@ -49,6 +51,7 @@ def fetch_upcoming(days_ahead: int = 14) -> list[dict]:
                     "file_type": "json",
                     "sort_order": "asc",
                     "realtime_start": today.isoformat(),
+                    "include_release_dates_with_no_data": "true",
                 },
                 timeout=TIMEOUT,
             )
@@ -68,6 +71,50 @@ def fetch_upcoming(days_ahead: int = 14) -> list[dict]:
 
     results.sort(key=lambda x: x["date"])
     return results
+
+
+_BLS_RELEASES = {
+    "Consumer Price Index": CURATED_RELEASES[10],
+    "Employment Situation": CURATED_RELEASES[50],
+    "Producer Price Index": "Индекс цен производителей США (PPI)",
+    "U.S. Import and Export Price Indexes": "Индексы цен импорта и экспорта США",
+}
+
+
+def upcoming_macro_events(days_ahead: int = 14) -> list[dict]:
+    today = datetime.datetime.now(ZoneInfo("America/New_York")).date()
+    horizon = today + datetime.timedelta(days=days_ahead)
+    events = {(item["name"], item["date"]): {**item, "source": "FRED"}
+              for item in fetch_upcoming(days_ahead)}
+    for year, month in sorted({(today.year, today.month), (horizon.year, horizon.month)}):
+        url = f"https://www.bls.gov/schedule/{year}/{month:02d}_sched_list.htm"
+        try:
+            response = requests.get(url, timeout=5)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            logger.warning("BLS calendar unavailable: %s", type(exc).__name__)
+            continue
+        for row in BeautifulSoup(response.text, "html.parser").select("tr"):
+            cells = [cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"], recursive=False)]
+            if len(cells) < 3:
+                continue
+            name = next((name for pattern, name in _BLS_RELEASES.items()
+                         if cells[-1] == pattern or cells[-1].startswith(pattern + " for ")), None)
+            stamp = re.search(r"[A-Za-z]+ \d{1,2}, \d{4}", cells[0])
+            if not name or not stamp:
+                continue
+            try:
+                day = datetime.datetime.strptime(stamp[0], "%B %d, %Y").date()
+            except ValueError:
+                continue
+            if today <= day <= horizon:
+                events[(name, day)] = {"name": name, "date": day, "source": "BLS"}
+    # Prefer the publishing agency when it supplies an updated date for the same release.
+    official = {name for (name, _), event in events.items() if event["source"] == "BLS"}
+    return sorted(
+        (event for event in events.values() if event["source"] == "BLS" or event["name"] not in official),
+        key=lambda event: (event["date"], event["name"]),
+    )
 
 
 def get_today_releases() -> list[dict]:

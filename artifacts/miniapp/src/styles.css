@@ -902,3 +902,11 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .market-ticker-item .sparkline { margin: 0; height: 23px; }
 .market-ticker-motion { border: 0; flex: 0 0 34px; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 0; }
 @media (prefers-reduced-motion: reduce) { .market-ticker-motion { display: none; } }
+
+.terminal-news > time { display: block; margin-top: 4px; }
+.edition-data--signals .edition-data-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+  column-gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.edition-data--signals .edition-data-row > strong { white-space: normal; text-align: end; }
