@@ -128,6 +128,12 @@ async def init_sqlite_schema(db):
         "max_drawdown_percent": "REAL",
         "direction_correct": "INTEGER",
         "evaluated_at": "TIMESTAMP",
+        "benchmark_symbol": "TEXT",
+        "benchmark_start": "TIMESTAMP",
+        "benchmark_pnl_percent": "REAL",
+        "matched_excess_percent": "REAL",
+        "round_trip_cost_bps": "INTEGER",
+        "net_pnl_percent": "REAL",
     }
     for column, definition in migrations.items():
         if column not in columns:
@@ -335,16 +341,24 @@ async def update_recommendation_result(
     pnl_percent: float | None = None,
     max_drawdown_percent: float | None = None,
     evaluated_at: str | None = None,
+    *,
+    evaluation: dict | None = None,
 ):
+    evaluation = evaluation or {}
     async with db_compat.connect(DB_PATH) as db:
         try:
             await db.execute(
                 "UPDATE recommendations SET checked = 1, correct = ?, "
                 "direction_correct = ?, price_after = ?, pnl_percent = ?, "
-                "max_drawdown_percent = ?, evaluated_at = ? WHERE id = ? AND checked = 0",
+                "max_drawdown_percent = ?, evaluated_at = ?, benchmark_symbol = ?, benchmark_start = ?, "
+                "benchmark_pnl_percent = ?, matched_excess_percent = ?, round_trip_cost_bps = ?, net_pnl_percent = ? "
+                "WHERE id = ? AND checked = 0",
                 (
                     1 if correct else 0, 1 if correct else 0, price_after,
-                    pnl_percent, max_drawdown_percent, evaluated_at, rec_id,
+                    pnl_percent, max_drawdown_percent, evaluated_at,
+                    evaluation.get("benchmark_symbol"), evaluation.get("benchmark_start"),
+                    evaluation.get("benchmark_pnl_percent"), evaluation.get("matched_excess_percent"),
+                    evaluation.get("round_trip_cost_bps"), evaluation.get("net_pnl_percent"), rec_id,
                 ),
             )
             await db.commit()
@@ -359,7 +373,8 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> d
     horizon_filter = "AND evaluated_at IS NOT NULL " if fixed_horizon else ""
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
-            "SELECT COUNT(*), SUM(correct), AVG(pnl_percent) FROM recommendations "
+            "SELECT COUNT(*), SUM(correct), AVG(pnl_percent), COUNT(net_pnl_percent), AVG(net_pnl_percent), "
+            "COUNT(matched_excess_percent), AVG(matched_excess_percent) FROM recommendations "
             "WHERE checked = 1 " + horizon_filter + "AND posted_at >= datetime('now', ? || ' days')",
             (f"-{days}",),
         ) as cursor:
@@ -374,12 +389,32 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> d
                 (f"-{days}",),
             ) as all_cursor:
                 all_row = await all_cursor.fetchone()
+            calibration = []
+            if fixed_horizon:
+                async with db.execute(
+                    "SELECT CASE WHEN confidence < 0.5 THEN 0 WHEN confidence < 0.7 THEN 1 "
+                    "WHEN confidence < 0.9 THEN 2 ELSE 3 END AS bucket, COUNT(*), AVG(confidence), AVG(CAST(correct AS REAL)) "
+                    "FROM recommendations WHERE checked = 1 AND evaluated_at IS NOT NULL AND correct IS NOT NULL "
+                    "AND confidence >= 0 AND confidence <= 1 AND posted_at >= datetime('now', ? || ' days') "
+                    "GROUP BY 1 ORDER BY 1", (f"-{days}",),
+                ) as confidence_cursor:
+                    labels = ("0–49%", "50–69%", "70–89%", "90–100%")
+                    calibration = [
+                        {"range": labels[bucket], "count": n, "mean_confidence_pct": round(float(expected) * 100, 1),
+                         "hit_rate_pct": round(float(actual) * 100, 1)}
+                        for bucket, n, expected, actual in await confidence_cursor.fetchall()
+                    ]
             return {
                 # total remains the count of checked records for backward compatibility.
                 "total": total,
                 "correct": correct,
                 "accuracy_pct": accuracy,
                 "avg_pnl": round(row[2], 2) if row[2] is not None else 0.0,
+                "net_count": row[3] or 0,
+                "avg_net_pct": round(row[4], 2) if row[4] is not None else None,
+                "benchmark_count": row[5] or 0,
+                "avg_excess_pct": round(row[6], 2) if row[6] is not None else None,
+                "calibration": calibration,
                 "recorded": all_row[0] or 0,
                 "pending": all_row[1] or 0,
                 "legacy": max(0, (all_row[0] or 0) - (all_row[1] or 0) - total) if fixed_horizon else 0,
@@ -418,7 +453,8 @@ async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[d
         async with db.execute(
             "SELECT id, ticker, subject, recommendation, price_at_post, price_after, "
             "pnl_percent, max_drawdown_percent, checked, correct, confidence, "
-            "source, horizon_hours, posted_at, category, entry_time, evaluated_at "
+            "source, horizon_hours, posted_at, category, entry_time, evaluated_at, benchmark_symbol, "
+            "benchmark_start, benchmark_pnl_percent, matched_excess_percent, round_trip_cost_bps, net_pnl_percent "
             "FROM recommendations WHERE posted_at >= datetime('now', ? || ' days') "
             "ORDER BY posted_at DESC LIMIT ?",
             (f"-{safe_days}", safe_limit),
@@ -434,6 +470,9 @@ async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[d
             "source": row[11] or "", "horizon_hours": row[12],
             "posted_at": str(row[13] or ""), "category": row[14] or "market_move",
             "entry_time": str(row[15]) if row[15] else None, "evaluated_at": str(row[16]) if row[16] else None,
+            "benchmark_symbol": row[17], "benchmark_start": str(row[18]) if row[18] else None,
+            "benchmark_pnl_percent": row[19], "matched_excess_percent": row[20],
+            "round_trip_cost_bps": row[21], "net_pnl_percent": row[22],
         }
         for row in rows
     ]

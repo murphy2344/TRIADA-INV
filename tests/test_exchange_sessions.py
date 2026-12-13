@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from modules.exchange_sessions import exchange_windows
+from modules.exchange_sessions import exchange_windows, last_completed_session
 
 
 class ExchangeSessionsTests(unittest.TestCase):
@@ -25,3 +25,8 @@ class ExchangeSessionsTests(unittest.TestCase):
         self.assertTrue(christmas["XLON"]["open"].startswith("2026-12-29"))
         self.assertTrue(christmas["XNYS"]["open"].startswith("2026-12-28"))
         self.assertIn("T18:00:00", self.schedule(11, 27)["XNYS"]["close"])
+
+    def test_last_completed_session_handles_holidays_and_intraday(self):
+        self.assertEqual(last_completed_session("XNYS", datetime(2026, 12, 25, 16, tzinfo=timezone.utc)), "2026-12-24")
+        self.assertEqual(last_completed_session("XNYS", datetime(2026, 12, 28, 19, tzinfo=timezone.utc)), "2026-12-24")
+        self.assertEqual(last_completed_session("XNYS", datetime(2026, 12, 28, 21, 1, tzinfo=timezone.utc)), "2026-12-28")

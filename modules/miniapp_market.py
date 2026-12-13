@@ -214,7 +214,24 @@ async def sectors() -> list[dict[str, Any]]:
                 })
         return sorted(results, key=lambda item: item["change_pct"], reverse=True)
 
-    return await asyncio.to_thread(_cached, "sectors", 300, lambda: asyncio.run(collect()))
+    results = await asyncio.to_thread(_cached, "sectors", 300, lambda: asyncio.run(collect()))
+    from modules.exchange_sessions import last_completed_session
+
+    try:
+        completed = last_completed_session("XNYS")
+    except Exception as exc:
+        logger.warning("Sector session calendar unavailable: %s", type(exc).__name__)
+        completed = None
+
+    labelled = []
+    for item in results:
+        try:
+            observed = datetime.fromisoformat(str(item.get("observed_at") or "")).date().isoformat()
+        except ValueError:
+            observed = None
+        status = "unknown" if not observed or not completed else "stale" if observed < completed else "available"
+        labelled.append({**item, "observation_status": status, "last_completed_session": completed})
+    return labelled
 
 
 def _fresh_market_date(value):

@@ -21,6 +21,15 @@ def _calendar(code):
     return exchange_calendars.get_calendar(code)
 
 
+def last_completed_session(code, now=None):
+    now = now or datetime.now(timezone.utc)
+    calendar = _calendar(code)
+    today = now.date()
+    schedule = calendar.schedule.loc[(today - timedelta(days=14)).isoformat():today.isoformat()]
+    completed = schedule[schedule["close"] <= now]
+    return completed.index[-1].date().isoformat() if not completed.empty else None
+
+
 def exchange_windows(now=None):
     today = (now or datetime.now(timezone.utc)).date()
     result = []

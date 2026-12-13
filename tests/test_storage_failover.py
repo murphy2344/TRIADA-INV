@@ -214,7 +214,8 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
         table = "recommendations"
         token, blob = await failover.fields(table, "token", "base")
         old = failover.unpack(blob)
-        old["columns"].remove("evaluated_at")
+        from modules.track_record import EVALUATION_COLUMNS
+        old["columns"] = [column for column in old["columns"] if column not in EVALUATION_COLUMNS]
         await failover.change(table, token, base=failover.pack(old))
 
         with self.outage():
@@ -223,12 +224,17 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(signal["evaluated_at"])
             await storage.update_recommendation_result(
                 signal["id"], 105, True, 5, evaluated_at="2025-01-02T13:00:00+00:00",
+                evaluation={"benchmark_symbol": "SPY", "benchmark_start": "2025-01-02T11:00:00+00:00",
+                            "benchmark_pnl_percent": 1.0, "matched_excess_percent": 4.0,
+                            "round_trip_cost_bps": 20, "net_pnl_percent": 4.8},
             )
 
         await storage.init_db()
         result, = await storage.get_recent_recommendations()
         self.assertEqual(result["pnl_percent"], 5)
         self.assertIsNotNone(result["evaluated_at"])
+        self.assertEqual(result["net_pnl_percent"], 4.8)
+        self.assertEqual(result["benchmark_symbol"], "SPY")
         self.assertEqual((await storage.get_accuracy_stats(fixed_horizon=True))["correct"], 1)
 
     async def test_published_news_checkpoint_uses_recent_window(self):
@@ -444,7 +450,9 @@ asyncio.run(main())
     async def test_breaking_pipeline_with_database_outage(self):
         from unittest.mock import AsyncMock
         from modules import dedup, pipeline
-        item = {"id": "test-item", "title": "Synthetic integration fixture", "source": "fixture"}
+        from datetime import datetime, timezone
+        item = {"id": "test-item", "title": "Synthetic integration fixture", "source": "fixture",
+                "published_at": datetime.now(timezone.utc).isoformat()}
         send = AsyncMock(return_value=(True, None))
         with self.outage(), patch.object(dedup, "USE_REDIS", True), \
              patch.object(dedup, "_redis", failover.redis_command), \

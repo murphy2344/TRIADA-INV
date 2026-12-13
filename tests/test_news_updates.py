@@ -31,3 +31,30 @@ class NewsUpdateTests(unittest.IsolatedAsyncioTestCase):
             archived = await pipeline._set_news_state("missing", "published", post_type="BREAKING")
             self.assertFalse(archived)
             self.assertEqual(news_updates.revision(), initial)
+
+    def test_capacity_rejects_excess_waiters_then_recovers(self):
+        import concurrent.futures
+        import threading
+
+        entered = threading.Event()
+        real_condition = news_updates._changed
+        arrivals = 0
+
+        def wait(predicate, timeout):
+            nonlocal arrivals
+            arrivals += 1
+            if arrivals == 16:
+                entered.set()
+            return real_wait(predicate, timeout)
+
+        old_revision = news_updates.revision()
+        real_wait = real_condition.wait_for
+        with concurrent.futures.ThreadPoolExecutor(max_workers=16) as workers, patch.object(real_condition, "wait_for", side_effect=wait):
+            listeners = [workers.submit(news_updates.wait_for_update, old_revision, 3) for _ in range(16)]
+            self.assertTrue(entered.wait(2))
+            with self.assertRaises(news_updates.NewsUpdatesBusy):
+                news_updates.wait_for_update(old_revision, .1)
+            news_updates.published()
+            self.assertTrue(all(future.result(timeout=2) != old_revision for future in listeners))
+        current = news_updates.revision()
+        self.assertEqual(news_updates.wait_for_update(current, 0), current)

@@ -106,3 +106,10 @@ ALTER TABLE news_items ADD COLUMN IF NOT EXISTS corroborating_sources_json TEXT;
 ALTER TABLE news_items ADD COLUMN IF NOT EXISTS retry_count INTEGER DEFAULT 0;
 
 ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS evaluated_at TIMESTAMPTZ;
+
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS benchmark_symbol TEXT;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS benchmark_start TIMESTAMPTZ;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS benchmark_pnl_percent DOUBLE PRECISION;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS matched_excess_percent DOUBLE PRECISION;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS round_trip_cost_bps INTEGER;
+ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS net_pnl_percent DOUBLE PRECISION;

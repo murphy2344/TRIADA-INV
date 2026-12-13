@@ -10,6 +10,7 @@ from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_
 from config.config import ADMIN_ID
 from modules.group_editions import EDITIONS
 from modules import news_updates
+from modules.track_record import ROUND_TRIP_COST_BPS, benchmark_for
 
 logger = logging.getLogger(__name__)
 MSK = pytz.timezone("Europe/Moscow")
@@ -333,8 +334,10 @@ async def run_breaking(bot, admin_id: str = None):
     except Exception:
         logger.exception("NEWS_QUEUE_READ_FAILED; falling back to current collection")
         pending = collected
-    news_list = await asyncio.to_thread(news_sources.fetch_breaking_news, 8, pending)
-    logger.info("NEWS_QUEUE pending=%d fetched=%d", len(pending), len(collected))
+    live = news_sources.fresh_breaking_candidates(pending)
+    news_list = await asyncio.to_thread(news_sources.fetch_breaking_news, 8, live)
+    logger.info("NEWS_QUEUE pending=%d fresh=%d outside_urgent_window=%d fetched=%d",
+                len(pending), len(live), len(pending) - len(live), len(collected))
 
     # Filter repeated headlines before AI and bound work per two-minute poll.
     unique_items = []
@@ -846,6 +849,7 @@ async def check_recommendations(bot=None, admin_id: str = None):
         return 0
 
     results = []
+    benchmark_cache = {}
     for rec in pending:
         metrics = await asyncio.to_thread(
             charting.get_price_metrics,
@@ -854,6 +858,8 @@ async def check_recommendations(bot=None, admin_id: str = None):
             rec.get("entry_time") or rec.get("posted_at"),
             rec.get("recommendation", "long"),
             rec.get("horizon_hours", 24),
+            benchmark=benchmark_for(rec["ticker"]),
+            benchmark_cache=benchmark_cache,
         )
         if not metrics:
             logger.warning(
@@ -864,18 +870,18 @@ async def check_recommendations(bot=None, admin_id: str = None):
             continue
         price_after = metrics["price_after"]
         went_up = price_after > rec["price_at_post"]
-        correct = went_up if rec["recommendation"] == "long" else price_after < rec["price_at_post"]
+        long = rec["recommendation"] == "long"
+        correct = went_up if long else price_after < rec["price_at_post"]
+        gross = metrics["pnl_percent"] if long else -metrics["pnl_percent"]
+        net = gross - ROUND_TRIP_COST_BPS / 100
         await storage.update_recommendation_result(
             rec["id"],
             price_after,
             correct,
-            pnl_percent=(
-                metrics["pnl_percent"]
-                if rec["recommendation"] == "long"
-                else -metrics["pnl_percent"]
-            ),
+            pnl_percent=gross,
             max_drawdown_percent=metrics["max_drawdown_percent"],
             evaluated_at=metrics["evaluated_at"],
+            evaluation={**metrics, "net_pnl_percent": net, "round_trip_cost_bps": ROUND_TRIP_COST_BPS},
         )
         results.append({
             "ticker": rec["ticker"],
@@ -883,11 +889,7 @@ async def check_recommendations(bot=None, admin_id: str = None):
             "price_at_post": rec["price_at_post"],
             "price_after": price_after,
             "correct": correct,
-            "pnl_percent": (
-                metrics["pnl_percent"]
-                if rec["recommendation"] == "long"
-                else -metrics["pnl_percent"]
-            ),
+            "pnl_percent": gross,
             "max_drawdown_percent": metrics["max_drawdown_percent"],
             "horizon_hours": rec.get("horizon_hours", 24),
         })

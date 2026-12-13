@@ -1,3 +1,4 @@
+import { PilotPanel, usePilot } from "./Pilot";
 import { SectorHeatmap } from "./SectorHeatmap";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -569,11 +570,12 @@ function AnalyticsScreen({ sectors, loading, failed, onSelect }: {
   sectors: SectorPerformance[]; loading: boolean; failed: boolean; onSelect: (ticker: string) => void;
 }) {
   const [range, setRange] = useState<"day" | "week">("day");
-  const values = sectors.map(item => range === "day" ? item.change_pct : item.week_change_pct).filter((value): value is number => value != null);
+  const values = sectors.map(item => item.observation_status === "stale" ? null :
+    range === "day" ? item.change_pct : item.week_change_pct).filter((value): value is number => value != null);
   const positive = values.filter(value => value > 0).length;
   const map = sectors.map(sector => ({
     label: sectorLabel(sector.symbol, sector.name), symbol: sector.symbol,
-    change: range === "day" ? sector.change_pct : sector.week_change_pct,
+    change: sector.observation_status === "stale" ? null : range === "day" ? sector.change_pct : sector.week_change_pct,
   }));
   const leader = map.reduce<typeof map[number] | undefined>((best, sector) =>
     sector.change != null && (best?.change == null || sector.change > best.change) ? sector : best, undefined);
@@ -593,6 +595,8 @@ function AnalyticsScreen({ sectors, loading, failed, onSelect }: {
       {failed && <p className="muted" role="status">{sectors.length
         ? "Обновление недоступно. Показаны сохранённые в этой сессии данные."
         : "Не удалось загрузить котировки. Повторим при обновлении."}</p>}
+      {sectors.some(s => s.observation_status === "stale") &&
+        <p className="method-note">Часть котировок старше последней закрытой сессии. Их значения доступны в источниках под картой.</p>}
       {loading && !sectors.length ? <div className="empty-state">Загружаем отраслевые ETF…</div> :
         <SectorHeatmap sectors={map} onSelect={onSelect}/>}
       {sectors.length > 0 && <details className="original-edition"><summary>Источники и время котировок</summary>
@@ -603,7 +607,8 @@ function AnalyticsScreen({ sectors, loading, failed, onSelect }: {
           const observed = timestamp && Number.isFinite(Date.parse(timestamp))
             ? daily ? timestamp : new Date(timestamp).toLocaleString("ru-RU") : "Время неизвестно";
           return <li key={sector.symbol}><b>{sector.symbol}</b><span>{value == null ? "Нет данных для периода" :
-            [sector.source ?? "Источник неизвестен", daily ? "Дневной бар" : "Последняя котировка", observed].join(" · ")}</span></li>;
+            [sector.source ?? "Источник неизвестен", daily ? "Дневной бар" : "Последняя котировка", observed,
+              sector.observation_status === "stale" ? `Устарело · ${fmtChange(value)}` : ""].filter(Boolean).join(" · ")}</span></li>;
         })}</ul>
       </details>}
     </section>
@@ -625,13 +630,60 @@ function AlertsScreen({ overview, initData, preview, initialTicker, onAlerts }: 
   return <><header className="view-heading"><h1>Алерты</h1><button className="primary-button" onClick={() => setCreating(value => !value)}><Bell size={18}/> {creating ? "Закрыть форму" : "Создать алерт"}</button></header>{creating && <section className="panel research-box"><input aria-label="Тикер" value={ticker} onChange={event => setTicker(event.target.value)} placeholder="AAPL"/><input aria-label="Целевая цена" inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} placeholder="290"/><div className="filter-row"><button className={direction === "above" ? "active" : ""} onClick={() => setDirection("above")}>Выше</button><button className={direction === "below" ? "active" : ""} onClick={() => setDirection("below")}>Ниже</button></div><button onClick={save} disabled={!price || !ticker || preview || saving}>{saving ? "Сохраняем…" : "Сохранить"}</button></section>}{error && <div className="empty-state">{error}</div>}<div className="list-panel alerts-list">{alerts.length === 0 ? <div className="empty-state">Активных алертов нет</div> : alerts.map(a=><div className="alert-row" key={a.id}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.ticker} · {a.alert_type}</b><small>{a.target_price != null ? `${a.direction === 'above' ? 'Выше' : 'Ниже'} ${fmtPrice(a.target_price)}` : 'Smart alert'}</small></span><button className="text-action" onClick={() => remove(a.id)}>Удалить</button></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Уведомления в Telegram</b><p>Сообщим, когда цена достигнет заданного уровня.</p></div></section></>;
 }
 
+const previewTrackRecord: TrackRecordData = {
+  stats: { total: 1, correct: 1, accuracy_pct: 100, recorded: 2, pending: 1, avg_pnl: 1.4,
+    net_count: 1, avg_net_pct: 1.2, benchmark_count: 1, avg_excess_pct: .7, legacy: 0,
+    calibration: [{ range: "70–89%", count: 1, mean_confidence_pct: 75, hit_rate_pct: 100 }] },
+  categories: [],
+  records: [
+    { id: 1, ticker: "NVDA", subject: "Демонстрационный сигнал", recommendation: "long", checked: true,
+      correct: true, source: "Демо", horizon_hours: 24, posted_at: "2026-12-10T12:00:00Z",
+      evaluated_at: "2026-12-11T12:00:00Z", category: "company", pnl_percent: 1.4, net_pnl_percent: 1.2,
+      round_trip_cost_bps: 20, benchmark_symbol: "SPY", benchmark_pnl_percent: .6, matched_excess_percent: .7 },
+    { id: 2, ticker: "AAPL", subject: "Демонстрационное ожидание", recommendation: "long", checked: false,
+      source: "Демо", horizon_hours: 48, posted_at: "2026-12-11T12:00:00Z", category: "company" },
+  ],
+};
+
 function HistoryScreen({ data }: { data: TrackRecordData | null }) {
-  const [filter, setFilter] = useState<"all" | "open" | "checked" | "legacy">("all");
+  const filters = [["all", "Все"], ["open", "В ожидании"], ["checked", "Оценены"], ["legacy", "Ранние записи"]] as const;
+  const [filter, setFilter] = useState<(typeof filters)[number][0]>("all");
   const records = (data?.records ?? []).filter(item => filter === "all" ||
     (filter === "open" ? !item.checked : filter === "legacy" ? item.checked && !item.evaluated_at : item.checked && item.evaluated_at));
   const stats = data?.stats;
-  return <><header className="view-heading"><h1>Track Record</h1></header><section className="track-summary"><div><span className="eyebrow">ПРОВЕРЕННЫЕ СИГНАЛЫ</span><strong>{stats?.accuracy_pct == null ? "—" : `${stats.accuracy_pct}%`}</strong><small>Выборка {stats?.total ?? 0} · {stats?.correct ?? 0} верных · {(stats?.total ?? 0) - (stats?.correct ?? 0)} неверных</small></div><div><span className="eyebrow">ОЖИДАЮТ ОЦЕНКИ</span><strong>{stats?.pending ?? 0}</strong><small>не включены в точность</small></div></section><p className="method-note">Срез за 30 дней. В точности учтены сигналы с ценой закрытия в пределах заданного горизонта. Результаты показывают движение цены до расходов. Оценки по прежней методике исключены из точности.</p><div className="filter-row"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Все</button><button className={filter === "open" ? "active" : ""} onClick={() => setFilter("open")}>Открытые</button><button className={filter === "checked" ? "active" : ""} onClick={() => setFilter("checked")}>Фиксированный горизонт</button><button className={filter === "legacy" ? "active" : ""} onClick={() => setFilter("legacy")}>Прежняя методика{stats?.legacy != null ? ` · ${stats.legacy}` : ""}</button></div><div className="track-list">{records.length ? records.map(x => <div className="track-row" key={x.id}><span className="asset-logo">{x.ticker?.[0] ?? "?"}</span><span><b>{x.ticker || "MARKET"} · {x.recommendation.toUpperCase()}</b><small>{x.subject || `${x.horizon_hours ?? "—"} ч. · ${x.source}`}</small><small>{x.horizon_hours ?? "—"} ч. · {x.evaluated_at ? new Date(x.evaluated_at).toLocaleString("ru-RU") : x.checked ? "Прежняя методика" : "Ожидает оценки"}</small>
-      {x.max_drawdown_percent != null && <small>Движение против сигнала {fmtChange(x.max_drawdown_percent)}</small>}</span><span className="asset-price"><b>{x.pnl_percent == null ? "—" : fmtChange(x.pnl_percent)}</b><Change tone={!x.checked ? "neutral" : x.correct ? "positive" : "negative"}>{!x.checked ? "Открыта" : x.correct ? "Верно" : "Неверно"}</Change></span></div>) : <div className="empty-state">Сохранённых рекомендаций в этом фильтре нет.</div>}</div></>;
+  return <>
+    <header className="view-heading"><h1>Track Record</h1></header>
+    <section className="panel track-report">
+      <SectionHeader title="Сигналы за 30 дней" />
+      {stats ? <dl className="track-report-summary">
+        <div><dt>Верное направление</dt><dd>{stats.accuracy_pct == null ? "—" : `${stats.accuracy_pct}%`}</dd><small>{stats.correct} из {stats.total}</small></div>
+        <div><dt>После издержек</dt><dd>{fmtChange(stats.avg_net_pct)}</dd><small>Выборка {stats.net_count ?? 0}</small></div>
+        <div><dt>К ориентиру</dt><dd>{stats.avg_excess_pct == null ? "—" : `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(stats.avg_excess_pct)} п.п.`}</dd><small>Совпали окна у {stats.benchmark_count ?? 0}</small></div>
+        <div><dt>В ожидании оценки</dt><dd>{stats.pending}</dd><small>Ранние записи · {stats.legacy ?? 0}</small></div>
+      </dl> : <p className="empty-state">Статистика пока недоступна.</p>}
+      <details className="original-edition"><summary>Методика и уверенность модели</summary>
+        <p>Показаны средние по оценённым сигналам. Издержки моделируются для каждого сигнала отдельно. Сравнение с SPY или BTC-USD учитывает только совпавшие окна и направление сигнала. Окна могут пересекаться. Результаты годятся для оценки сигналов и не отражают доходность портфеля.</p>
+        <p>Сравнение уверенности модели с долей верных направлений. Малые выборки недостаточны для выводов.</p>
+        {(stats?.calibration ?? []).map(bucket => <div className="track-calibration" key={bucket.range}>
+          <b>{bucket.range}</b><span>n = {bucket.count}</span><span>Модель {bucket.mean_confidence_pct}%</span><span>Факт {bucket.hit_rate_pct}%</span>
+        </div>)}
+      </details>
+    </section>
+    <div className="filter-row" role="group" aria-label="Статус сигнала">
+      {filters.map(([id, label]) => <button key={id} className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+    </div>
+    <div className="track-list">{records.length ? records.map(item => <article className="track-row" key={item.id}>
+      <span className="asset-logo">{item.ticker?.[0] ?? "?"}</span>
+      <span>
+        <b>{item.ticker || "Рынок"} · {item.recommendation.toUpperCase()}</b>
+        {item.subject && <small>{item.subject}</small>}
+        <small>{item.horizon_hours ?? "—"} ч · {item.evaluated_at ? new Date(item.evaluated_at).toLocaleString("ru-RU") : item.checked ? "Прежняя методика" : "Ожидает оценки"}</small>
+        {item.benchmark_symbol && item.benchmark_pnl_percent != null && <small>Ориентир {item.benchmark_symbol} · {fmtChange(item.benchmark_pnl_percent)}</small>}
+        {item.net_pnl_percent != null && <small>После модели издержек в {item.round_trip_cost_bps} б.п. · {fmtChange(item.net_pnl_percent)}</small>}
+      </span>
+      <span className="asset-price"><b>{fmtChange(item.pnl_percent)}</b><small>До издержек</small></span>
+    </article>) : <div className="empty-state">Сохранённых рекомендаций в этом фильтре нет.</div>}</div>
+  </>;
 }
 
 function LockedScreen({ invalid = false }: { invalid?: boolean }) {
@@ -671,6 +723,7 @@ function App() {
 
   const { stories, cursor, status: newsStatus, paging, refresh } = useNews(initData, !preview && authStatus === "ready", preview ? previewStories : []);
   const exchanges = useExchangeWindows(initData, authStatus === "ready", preview);
+  const pilot = usePilot(preview ? "" : initData, sessionUser?.id);
 
   useEffect(() => {
     if (preview) return;
@@ -841,11 +894,14 @@ function App() {
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => void refresh()}>Повторить</button>
           </>}</div>)}
-        {screen === "portfolio" && (overview || preview ? <PortfolioScreen overview={overview} initData={initData} onSelect={selectAsset}/> : <div className="empty-state">Портфель пока не загружен.</div>)}
+        {screen === "portfolio" && (overview || preview ? <>
+          <PortfolioScreen overview={overview} initData={initData} onSelect={selectAsset}/>
+          {!preview && <PilotPanel pilot={pilot}/>}
+        </> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
         {screen === "analytics" && <><header className="view-heading"><h1>Аналитика</h1></header><AnalyticsScreen sectors={sectors} loading={analyticsLoading} failed={analyticsFailed} onSelect={selectAsset}/><button className="group-entry" onClick={() => openEdition("MARKET_SNAPSHOT")}>Публикации группы<ChevronRight size={17}/></button></>}
         {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
-        {screen === "history" && <HistoryScreen data={trackRecord}/>}
+        {screen === "history" && <HistoryScreen data={preview ? previewTrackRecord : trackRecord}/>}
       </main>
       <nav className="bottom-nav" aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary === id ? "active" : ""} aria-current={primary === id ? "page" : undefined} onClick={() => open(id)} key={id}><Icon size={20} strokeWidth={1.7}/><span>{label}</span></button>)}</nav>
     </div>
