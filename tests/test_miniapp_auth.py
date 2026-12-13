@@ -172,6 +172,31 @@ class MiniAppAuthTests(unittest.TestCase):
         )
         self.assertNotIn("user_id", response.get_data(as_text=True))
 
+    def test_overview_keeps_two_signed_accounts_separate(self):
+        portfolios = {42: [{"ticker": "AAPL"}], 43: [{"ticker": "NVDA"}]}
+
+        async def portfolio(user_id):
+            return portfolios[user_id]
+
+        async def empty(_user_id):
+            return []
+
+        with (
+            patch("modules.miniapp_auth.time.time", return_value=NOW),
+            patch("modules.miniapp_api.storage.get_portfolio", portfolio),
+            patch("modules.miniapp_api.storage.get_watchlist", empty),
+            patch("modules.miniapp_api.storage.get_user_alerts", empty),
+        ):
+            client = self.app().test_client()
+            for user_id, expected in ((42, "AAPL"), (43, "NVDA"), (42, "AAPL")):
+                session = signed_init_data(user={"id": user_id, "first_name": "Test"})
+                response = client.get(
+                    "/api/miniapp/overview?user_id=999", headers={"X-Telegram-Init-Data": session}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json["portfolio"], [{"ticker": expected}])
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+
     def test_overview_is_bounded(self):
         async def many_portfolio(_user_id):
             return [
