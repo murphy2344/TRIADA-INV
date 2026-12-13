@@ -20,6 +20,8 @@ const instruments: (Instrument & { aliases: string })[] = [
   { symbol: "QQQ", name: "Invesco Nasdaq-100", category: "funds", aliases: "ETF насдак индекс" },
   { symbol: "GLD", name: "SPDR Gold Shares", category: "funds", aliases: "ETF золото gold" },
   { symbol: "^GSPC", name: "S&P 500", category: "indices", aliases: "SPX SP500 S&P500 снп 500 индекс США" },
+  { symbol: "^STI", name: "Straits Times Index", category: "indices", aliases: "SGX Сингапур индекс STI" },
+  { symbol: "^NZ50", name: "S&P/NZX 50 Gross", category: "indices", aliases: "NZX Новая Зеландия NZ50" },
   { symbol: "^NDX", name: "Nasdaq-100", category: "indices", aliases: "NDX насдак" },
   { symbol: "^IXIC", name: "Nasdaq Composite", category: "indices", aliases: "насдак" },
   { symbol: "^DJI", name: "Dow Jones", category: "indices", aliases: "Доу Джонс" },

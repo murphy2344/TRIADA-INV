@@ -836,3 +836,14 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .pilot-panel { margin-top: 16px; }
 .pilot-panel fieldset { border: 0; padding: 8px 0 0; margin: 14px 0; min-inline-size: 0; }
 .pilot-panel legend { font-weight: 600; }
+
+.session-overview { display: grid; gap: 4px; background: var(--surface); padding: 10px 12px; margin: 4px 0 8px; border-radius: 12px; }
+.session-overview b { font-size: 13px; overflow-wrap: anywhere; }
+.session-row { min-height: 48px; }
+.session-row-status { display: grid; gap: 3px; justify-items: end; text-align: right; }
+.session-row-status strong { font-size: 12px; color: var(--text); font-weight: 600; }
+.session-row--open .session-row-status strong { color: var(--green); }
+.session-gaps { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.session-gaps summary { cursor: pointer; min-height: 36px; align-content: center; }
+.session-gaps ul { margin-block: 4px; padding-inline-start: 20px; font-variant-numeric: tabular-nums; }
+.session-gaps li { margin-block: 5px; }
