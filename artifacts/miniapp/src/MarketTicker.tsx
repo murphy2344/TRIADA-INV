@@ -8,7 +8,13 @@ const speed = 20;
 const handover = 3_000;
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const movement = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" });
-const knownUsd = new Set(["SPY", "QQQ", "BTC-USD"]);
+// One catalog batch fits the market API's ten-symbol cap.
+export const tickerExtraSymbols = [
+  "AAPL", "ETH-USD", "GLD", "NVDA", "^N225",
+  "MSFT", "SOL-USD", "TLT", "AMZN", "EURUSD=X",
+];
+export const tickerOrder = ["SPY", "AAPL", "BTC-USD", "QQQ", ...tickerExtraSymbols.slice(1)];
+const knownUsd = new Set(tickerOrder.filter(symbol => !symbol.startsWith("^")));
 
 export function MarketTicker({ quotes, onSelect }: {
   quotes: LiveQuote[]; onSelect: (symbol: string) => void;
