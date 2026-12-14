@@ -4,6 +4,7 @@ import {
   type IPriceLine, type ISeriesApi, type UTCTimestamp,
 } from "lightweight-charts";
 import { getChartHistory, type AssetDetail, type PriceBar } from "./api";
+import { chartPeriods } from "./PriceChart";
 import { formatQuote } from "./marketFormat";
 
 
@@ -30,24 +31,34 @@ function hasCandle(bar: ChartPoint): bar is ChartPoint & { open: number; high: n
     && high >= Math.max(open, close) && low <= Math.min(open, close);
 }
 
-const intervals = [["1m", "1 мин"], ["5m", "5 мин"], ["15m", "15 мин"], ["30m", "30 мин"],
+const intervals = [["5m", "5 мин"], ["15m", "15 мин"], ["30m", "30 мин"],
   ["1h", "1 ч"], ["1d", "1 д"], ["1wk", "1 нед"]] as const;
-const intervalNames = new Map<string, string>([...intervals, ["60m", "1 ч"]]);
+const intervalNames = new Map<string, string>([...intervals, ["1m", "1 мин"], ["60m", "1 ч"]]);
+const periodIntervals: Record<string, string> = {
+  "1d": "5m", "5d": "30m", "1mo": "1d", "3mo": "1d", "6mo": "1d",
+  ytd: "1d", "1y": "1d", "2y": "1wk", "5y": "1wk", "10y": "1wk",
+};
+const demoPeriodBars: Record<string, number> = {
+  "1d": 78, "5d": 65, "1mo": 21, "3mo": 63, "6mo": 126,
+  "1y": 252, "2y": 104, "5y": 260, "10y": 520,
+};
 type History = Awaited<ReturnType<typeof getChartHistory>>;
 
-function demoHistory(asset: AssetDetail | null, interval: string): History {
-  const minutes = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "1d": 1440, "1wk": 10080 }[interval] ?? 5;
+function demoHistory(asset: AssetDetail | null, interval: string, period: string): History {
+  const minutes = { "5m": 5, "15m": 15, "30m": 30, "1h": 60, "1d": 1440, "1wk": 10080 }[interval] ?? 5;
   const price = asset?.price ?? 100;
   const intraday = minutes < 1440;
   const sessionBars = intraday ? Math.floor(390 / minutes) : 1;
-  const count = minutes === 1 ? 440 : Math.min(280, Math.max(75, 4 * sessionBars));
   const end = Date.UTC(2026, 11, 11, 14, 30);
+  const elapsedDays = (end - Date.UTC(2026, 0, 1)) / 86_400_000;
+  const count = period === "ytd" ? Math.round(elapsedDays * 5 / 7)
+    : demoPeriodBars[period] ?? Math.min(280, Math.max(75, 4 * sessionBars));
   const closeAt = (i: number) => price * (1 + (.35 * Math.sin(i / 9) + .7 * Math.cos(i / 27) + i / count - 1) / 100);
   const bars = Array.from({ length: count }, (_, i) => {
     const remaining = count - i - 1;
     const stamp = new Date(end - (intraday
       ? (Math.floor(remaining / sessionBars) * 1440 - (sessionBars - 1 - remaining % sessionBars) * minutes)
-      : remaining * minutes) * 60_000).toISOString();
+      : minutes === 1440 ? (remaining + 2 * Math.floor((remaining + 2) / 5)) * minutes : remaining * minutes) * 60_000).toISOString();
     const open = closeAt(i - 1), close = closeAt(i);
     return { time: intraday ? stamp : stamp.slice(0, 10), open, close,
       high: Math.max(open, close) + price * .0008, low: Math.min(open, close) - price * .0007, volume: 30_000 + i % 17 * 4200 };
@@ -60,20 +71,21 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   onHome: () => void; onClose: () => void;
 }) {
   const [interval, setInterval] = useState("5m");
+  const [period, setPeriod] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [remote, setRemote] = useState<{ interval: string; attempt: number; data: History | null }>();
+  const [remote, setRemote] = useState<{ interval: string; period: string; attempt: number; data: History | null }>();
   useEffect(() => {
     if (preview) return;
     const controller = new AbortController();
-    getChartHistory(initData, ticker, interval, controller.signal).then(data => {
-      if (!controller.signal.aborted) setRemote({ interval, attempt, data });
+    getChartHistory(initData, ticker, interval, period, controller.signal).then(data => {
+      if (!controller.signal.aborted) setRemote({ interval, period, attempt, data });
     }).catch(() => {
-      if (!controller.signal.aborted) setRemote({ interval, attempt, data: null });
+      if (!controller.signal.aborted) setRemote({ interval, period, attempt, data: null });
     });
     return () => controller.abort();
-  }, [attempt, initData, interval, preview, ticker]);
-  const demo = useMemo(() => preview ? demoHistory(asset, interval) : null, [asset, interval, preview]);
-  const response = remote?.interval === interval && remote.attempt === attempt ? remote : undefined;
+  }, [attempt, initData, interval, period, preview, ticker]);
+  const demo = useMemo(() => preview ? demoHistory(asset, interval, period) : null, [asset, interval, period, preview]);
+  const response = remote?.interval === interval && remote.period === period && remote.attempt === attempt ? remote : undefined;
   const history = demo ?? response?.data;
   const loading = !preview && !response;
   const error = !preview && response?.data === null;
@@ -150,9 +162,10 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     const points = new Map(bars.map(bar => [bar.stamp, bar]));
     chart.subscribeCrosshairMove(event => setPicked(typeof event.time === "number" ? points.get(event.time) : undefined));
     const scale = chart.timeScale();
-    scale.setVisibleLogicalRange({ from: Math.max(-1, bars.length - 61), to: bars.length + 2 });
+    if (period) scale.fitContent();
+    else scale.setVisibleLogicalRange({ from: Math.max(-1, bars.length - 61), to: bars.length + 2 });
     return () => { main.current = null; indicator.current = null; chart.remove(); };
-  }, [bars, intraday, minTick]);
+  }, [bars, intraday, minTick, period]);
 
   useEffect(() => {
     indicator.current?.applyOptions({ visible: study });
@@ -183,9 +196,28 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       ].filter(Boolean).join(" · ")}</small></div>
       <strong>{formatQuote(bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</strong>
     </header>
-    <div className="terminal-chart-periods chart-workspace-periods" aria-label="Интервал свечей">
+    <div className="chart-workspace-controls">
+      <label className="chart-workspace-range">Период
+        <select value={period} onChange={event => {
+          const next = event.target.value;
+          setPicked(undefined);
+          setPeriod(next);
+          if (next) setInterval(periodIntervals[next]);
+        }}>
+          <option value="">По интервалу</option>
+          {chartPeriods.map(([label, id]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      <div className="terminal-chart-periods chart-workspace-periods" role="group" aria-label="Интервал свечей">
       {intervals.map(([id, label]) => <button key={id} type="button" aria-pressed={interval === id}
-        onClick={() => { if (id !== interval) { setPicked(undefined); setInterval(id); } }}>{label}</button>)}
+        onClick={() => {
+          if (id !== interval) {
+            setPicked(undefined);
+            setPeriod("");
+            setInterval(id);
+          }
+        }}>{label}</button>)}
+      </div>
     </div>
     <div className="chart-workspace-readout">
       {recent && <><time dateTime={recent.time}>{barDate.format(recent.stamp * 1000)}{intraday && ` · ${barTime.format(recent.stamp * 1000)}`}</time>
