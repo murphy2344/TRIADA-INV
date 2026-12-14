@@ -1,6 +1,6 @@
 import { PilotPanel, usePilot } from "./Pilot";
 import { SectorHeatmap } from "./SectorHeatmap";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   BarChart3,
@@ -310,6 +310,8 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
   );
 }
 
+const ChartTerminal = lazy(() => import("./ChartTerminal"));
+
 function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openAlerts, initData, preview, onSelect, stories }: {
   asset: AssetDetail | null; ticker: string; period: string; loading: boolean;
   onBack: () => void; onPeriod: (period: string) => void; openAlerts: () => void;
@@ -317,6 +319,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   stories: NewsStory[];
 }) {
   const [tab, setTab] = useState<TerminalSection>("context");
+  const [terminal, setTerminal] = useState(false);
   const isIndex = ticker.startsWith("^");
   const isCompany = !isIndex && !ticker.endsWith("=F") && !ticker.endsWith("=X") && !ticker.endsWith("-USD")
     && (!asset?.instrument_type || asset.instrument_type === "EQUITY")
@@ -357,7 +360,14 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
           {asset && ` · ${quoteTiming}`}
         </p>
       </section>
+      <div className="chart-terminal-entry">
+        <button className="text-action" type="button" onClick={() => setTerminal(true)}>Развернуть график ↗</button>
+      </div>
       <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>
+      {terminal && <Suspense fallback={<p role="status">Открываем график…</p>}>
+        <ChartTerminal ticker={ticker} asset={asset} period={period} loading={loading}
+          onPeriod={onPeriod} onClose={() => setTerminal(false)}/>
+      </Suspense>}
       {!loading && ticker === "^GSPC" && (asset?.bars?.length ?? 0) < 2 &&
         <button className="text-action" onClick={() => onSelect("SPY")}>Открыть график фонда SPY</button>}
       {asset && <SessionDetails asset={asset} isIndex={isIndex}/>}

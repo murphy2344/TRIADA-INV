@@ -910,3 +910,39 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
   font-variant-numeric: tabular-nums;
 }
 .edition-data--signals .edition-data-row > strong { white-space: normal; text-align: end; }
+
+.chart-terminal-entry { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+.chart-workspace {
+  position: fixed; inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none;
+  padding: max(12px, env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  margin: 0; border: 0; color: inherit; background: #0b0c0e;
+  overflow: hidden;
+}
+.chart-workspace[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; }
+.chart-workspace::backdrop { background: #0b0c0e; }
+.chart-workspace-header { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.chart-workspace-header h2 { margin: 0; font-size: 19px; }
+.chart-workspace-header strong { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.chart-workspace-header small, .chart-workspace-note, .chart-workspace-readout { color: #a9afb8; font-size: 12px; }
+.chart-workspace-periods { overflow: auto; margin-block: 4px; }
+.chart-workspace-readout { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 24px; padding: 5px 0; font-variant-numeric: tabular-nums; }
+.chart-workspace-plot { position: relative; min-height: 0; }
+.chart-workspace-surface { position: absolute; inset: 0; }
+.chart-workspace-plot > p { position: absolute; inset: 0; display: grid; place-items: center; color: #a9afb8; pointer-events: none; text-align: center; }
+.chart-workspace-tools { display: flex; align-items: center; gap: 8px; padding-top: 6px; position: relative; }
+.chart-workspace-tools a { margin-inline-start: auto; color: #a9afb8; font-size: 12px; }
+.chart-workspace-tools button, .chart-workspace-tools summary, .chart-workspace-levels input {
+  background: #181b20; color: inherit; border: 1px solid #2a2e35; border-radius: 9px;
+  padding: 7px 10px; min-height: 38px; font: inherit; font-size: 13px;
+}
+.chart-workspace-tools button[aria-pressed=true] { border-color: #cfaf76; }
+.chart-workspace-tools button:disabled { opacity: .48; }
+.chart-workspace-tools summary { cursor: pointer; list-style: none; }
+.chart-workspace-note { padding-top: 4px; }
+.chart-workspace-levels {
+  position: absolute; bottom: 48px; left: 0; z-index: 1; width: min(100%, 340px);
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; border-radius: 12px; background: #17191e; border: 1px solid #30343c;
+}
+.chart-workspace-levels form { width: 100%; display: flex; gap: 6px; }
+.chart-workspace-levels input { flex: 1; min-width: 0; }
+.chart-workspace-levels small { width: 100%; color: #a9afb8; }
