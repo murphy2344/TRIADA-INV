@@ -926,7 +926,7 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .chart-workspace-header small, .chart-workspace-note, .chart-workspace-readout { color: #a9afb8; font-size: 12px; }
 .chart-workspace-periods { overflow: auto; margin-block: 4px; }
 .chart-workspace-readout { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 24px; padding: 5px 0; font-variant-numeric: tabular-nums; }
-.chart-workspace-plot { position: relative; min-height: 0; }
+.chart-workspace-plot { position: relative; min-height: 0; isolation: isolate; }
 .chart-workspace-surface { position: absolute; inset: 0; }
 .chart-workspace-plot > p { position: absolute; inset: 0; display: grid; place-items: center; color: #a9afb8; pointer-events: none; text-align: center; }
 .chart-workspace-tools { display: flex; align-items: center; gap: 8px; padding-top: 6px; position: relative; }
