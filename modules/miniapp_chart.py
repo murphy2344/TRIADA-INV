@@ -24,7 +24,7 @@ def history(ticker, period, interval):
     if frame is None or frame.empty:
         return []
     bars = []
-    intraday = interval.endswith("m")
+    intraday = interval.endswith(("m", "h"))
     for stamp, row in frame.sort_index().tail(550).iterrows():
         close = _number(row.get("Close"))
         if close is None:

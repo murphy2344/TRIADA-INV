@@ -247,6 +247,13 @@ export function getTerminalSection(initData: string, ticker: string, section: Te
   return apiRequest<TerminalData>(`/api/miniapp/terminal/${section}/${encodeURIComponent(ticker)}`, initData, { signal });
 }
 
+export function getChartHistory(initData: string, ticker: string, interval: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ interval });
+  return apiRequest<{ bars: PriceBar[]; interval: string; source: string | null }>(
+    `/api/miniapp/chart-history/${encodeURIComponent(ticker)}?${params}`, initData, { signal },
+  );
+}
+
 export async function getAsset(initData: string, ticker: string, period = "1mo", signal?: AbortSignal) {
   return apiRequest<{ ok: true; as_of: string; asset: AssetDetail }>(`/api/miniapp/asset/${encodeURIComponent(ticker)}?period=${encodeURIComponent(period)}`, initData, { signal });
 }

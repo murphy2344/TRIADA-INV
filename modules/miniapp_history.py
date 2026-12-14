@@ -14,7 +14,8 @@ from modules.miniapp_chart import _number
 
 _lock = threading.Lock()
 _limits = {}
-_intervals = {"5m": "5min", "30m": "30min", "1d": "1day", "1wk": "1week"}
+_intervals = {"1m": "1min", "5m": "5min", "15m": "15min", "30m": "30min",
+              "1h": "1h", "1d": "1day", "1wk": "1week"}
 _indices = {"^GSPC": "SPX", "^NDX": "NDX", "^DJI": "DJI"}
 _crypto = {"BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "ADA-USD", "DOGE-USD",
            "AVAX-USD", "LINK-USD", "TRX-USD"}
@@ -63,7 +64,7 @@ def _twelve(ticker, interval):
     meta = payload.get("meta") or {}
     if meta.get("symbol") != symbol or (ticker in _indices and str(meta.get("type")).lower() != "index"):
         return []
-    intraday = interval.endswith("m")
+    intraday = interval.endswith(("m", "h"))
     try:
         tz = ZoneInfo(meta.get("exchange_timezone", "")) if intraday else timezone.utc
         return _parse_rows(payload.get("values", []), tz, intraday)
@@ -101,7 +102,7 @@ def _alpha(ticker):
 
 
 def _coinbase(ticker, interval):
-    granularity = {"5m": 300, "30m": 3600, "1d": 86400}.get(interval)
+    granularity = {"1m": 60, "5m": 300, "15m": 900, "30m": 3600, "1h": 3600, "1d": 86400}.get(interval)
     if not granularity or not _reserve("coinbase", 10, 60):
         return []
     payload = _get(f"https://api.exchange.coinbase.com/products/{ticker}/candles", {"granularity": granularity})
@@ -110,7 +111,7 @@ def _coinbase(ticker, interval):
         try:
             timestamp, low, high, opening, close, volume = row
             bar = _bar(datetime.fromtimestamp(timestamp, timezone.utc),
-                       (opening, high, low, close, volume), interval.endswith("m"))
+                       (opening, high, low, close, volume), interval.endswith(("m", "h")))
         except (ValueError, TypeError, OSError, OverflowError):
             continue
         if bar:

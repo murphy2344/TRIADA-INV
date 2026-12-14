@@ -918,7 +918,7 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
   margin: 0; border: 0; color: inherit; background: #0b0c0e;
   overflow: hidden;
 }
-.chart-workspace[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; }
+.chart-workspace[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto auto; }
 .chart-workspace::backdrop { background: #0b0c0e; }
 .chart-workspace-header { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .chart-workspace-header h2 { margin: 0; font-size: 19px; }
@@ -946,3 +946,8 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .chart-workspace-levels form { width: 100%; display: flex; gap: 6px; }
 .chart-workspace-levels input { flex: 1; min-width: 0; }
 .chart-workspace-levels small { width: 100%; color: #a9afb8; }
+
+.chart-workspace-navigation { display: flex; justify-content: space-between; gap: 12px; padding-top: 6px; }
+.chart-workspace-navigation button { border: 0; border-radius: 9px; color: #e8ebef; background: #191c22; min-height: 44px; padding: 0 14px; cursor: pointer; }
+.chart-workspace-plot > p { align-content: center; gap: 8px; }
+.chart-workspace-plot > p button { pointer-events: auto; margin: auto; }

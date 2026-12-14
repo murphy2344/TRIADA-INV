@@ -312,11 +312,11 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
 
 const ChartTerminal = lazy(() => import("./ChartTerminal"));
 
-function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openAlerts, initData, preview, onSelect, stories }: {
+function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openAlerts, initData, preview, onSelect, stories, onHome }: {
   asset: AssetDetail | null; ticker: string; period: string; loading: boolean;
   onBack: () => void; onPeriod: (period: string) => void; openAlerts: () => void;
   initData: string; preview: boolean; onSelect: (ticker: string) => void;
-  stories: NewsStory[];
+  stories: NewsStory[]; onHome: () => void;
 }) {
   const [tab, setTab] = useState<TerminalSection>("context");
   const [terminal, setTerminal] = useState(false);
@@ -365,8 +365,8 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
       </div>
       <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>
       {terminal && <Suspense fallback={<p role="status">Открываем график…</p>}>
-        <ChartTerminal ticker={ticker} asset={asset} period={period} loading={loading}
-          onPeriod={onPeriod} onClose={() => setTerminal(false)}/>
+        <ChartTerminal ticker={ticker} asset={asset} initData={initData} preview={preview}
+          onHome={onHome} onClose={() => setTerminal(false)}/>
       </Suspense>}
       {!loading && ticker === "^GSPC" && (asset?.bars?.length ?? 0) < 2 &&
         <button className="text-action" onClick={() => onSelect("SPY")}>Открыть график фонда SPY</button>}
@@ -966,7 +966,7 @@ function App() {
             asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : previewTickerAsset)} ticker={selectedTicker}
             period={assetPeriod} loading={assetLoading} onBack={() => setMarketDetail(false)}
             onPeriod={setAssetPeriod} openAlerts={() => { setAlertTicker(selectedTicker); setScreen("alerts"); }}
-            initData={initData} preview={preview} onSelect={selectAsset} stories={stories}/>}
+            initData={initData} preview={preview} onSelect={selectAsset} stories={stories} onHome={() => { open("home"); window.scrollTo(0, 0); }}/>}
         </>}
         {screen === "news" && <header className="view-heading">
           <h1>Новости</h1>

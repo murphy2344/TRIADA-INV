@@ -178,6 +178,22 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
                         section, symbol, data.get("source") or "—", len(values))
         return jsonify({"ok": True, **data})
 
+    @app.get("/api/miniapp/chart-history/<path:ticker>")
+    def miniapp_chart_history(ticker: str):
+        try:
+            _verified_user(bot_token)
+            interval = request.args.get("interval", "5m")
+            if interval not in miniapp_market.TERMINAL_HISTORY:
+                return jsonify({"ok": False, "error": "invalid_interval"}), 400
+            return jsonify({"ok": True, **miniapp_market.terminal_history(ticker, interval)})
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_ticker"}), 400
+        except Exception:
+            logger.exception("Mini App terminal history fetch failed")
+            return jsonify({"ok": False, "error": "market_data_temporarily_unavailable"}), 503
+
     @app.get("/api/miniapp/asset/<path:ticker>")
     def miniapp_asset(ticker: str):
         try:

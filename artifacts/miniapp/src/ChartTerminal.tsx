@@ -3,9 +3,9 @@ import {
   CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
   type IPriceLine, type ISeriesApi, type UTCTimestamp,
 } from "lightweight-charts";
-import type { AssetDetail, PriceBar } from "./api";
+import { getChartHistory, type AssetDetail, type PriceBar } from "./api";
 import { formatQuote } from "./marketFormat";
-import { chartPeriods } from "./PriceChart";
+
 
 const barDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "UTC" });
 const barTime = new Intl.DateTimeFormat("ru-RU", { timeStyle: "short", timeZone: "UTC" });
@@ -30,10 +30,53 @@ function hasCandle(bar: ChartPoint): bar is ChartPoint & { open: number; high: n
     && high >= Math.max(open, close) && low <= Math.min(open, close);
 }
 
-export default function ChartTerminal({ ticker, asset, period, loading, onPeriod, onClose }: {
-  ticker: string; asset: AssetDetail | null; period: string; loading: boolean;
-  onPeriod: (period: string) => void; onClose: () => void;
+const intervals = [["1m", "1 мин"], ["5m", "5 мин"], ["15m", "15 мин"], ["30m", "30 мин"],
+  ["1h", "1 ч"], ["1d", "1 д"], ["1wk", "1 нед"]] as const;
+const intervalNames = new Map<string, string>([...intervals, ["60m", "1 ч"]]);
+type History = Awaited<ReturnType<typeof getChartHistory>>;
+
+function demoHistory(asset: AssetDetail | null, interval: string): History {
+  const minutes = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "1d": 1440, "1wk": 10080 }[interval] ?? 5;
+  const price = asset?.price ?? 100;
+  const intraday = minutes < 1440;
+  const sessionBars = intraday ? Math.floor(390 / minutes) : 1;
+  const count = minutes === 1 ? 440 : Math.min(280, Math.max(75, 4 * sessionBars));
+  const end = Date.UTC(2026, 11, 11, 14, 30);
+  const closeAt = (i: number) => price * (1 + (.35 * Math.sin(i / 9) + .7 * Math.cos(i / 27) + i / count - 1) / 100);
+  const bars = Array.from({ length: count }, (_, i) => {
+    const remaining = count - i - 1;
+    const stamp = new Date(end - (intraday
+      ? (Math.floor(remaining / sessionBars) * 1440 - (sessionBars - 1 - remaining % sessionBars) * minutes)
+      : remaining * minutes) * 60_000).toISOString();
+    const open = closeAt(i - 1), close = closeAt(i);
+    return { time: intraday ? stamp : stamp.slice(0, 10), open, close,
+      high: Math.max(open, close) + price * .0008, low: Math.min(open, close) - price * .0007, volume: 30_000 + i % 17 * 4200 };
+  });
+  return { bars, interval, source: "Демо" };
+}
+
+export default function ChartTerminal({ ticker, asset, initData, preview, onHome, onClose }: {
+  ticker: string; asset: AssetDetail | null; initData: string; preview: boolean;
+  onHome: () => void; onClose: () => void;
 }) {
+  const [interval, setInterval] = useState("5m");
+  const [attempt, setAttempt] = useState(0);
+  const [remote, setRemote] = useState<{ interval: string; attempt: number; data: History | null }>();
+  useEffect(() => {
+    if (preview) return;
+    const controller = new AbortController();
+    getChartHistory(initData, ticker, interval, controller.signal).then(data => {
+      if (!controller.signal.aborted) setRemote({ interval, attempt, data });
+    }).catch(() => {
+      if (!controller.signal.aborted) setRemote({ interval, attempt, data: null });
+    });
+    return () => controller.abort();
+  }, [attempt, initData, interval, preview, ticker]);
+  const demo = useMemo(() => preview ? demoHistory(asset, interval) : null, [asset, interval, preview]);
+  const response = remote?.interval === interval && remote.attempt === attempt ? remote : undefined;
+  const history = demo ?? response?.data;
+  const loading = !preview && !response;
+  const error = !preview && response?.data === null;
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const main = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | null>(null);
@@ -50,7 +93,7 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
     } catch { return []; }
   });
   const [localOnly, setLocalOnly] = useState(false);
-  const bars = useMemo(() => normalizeBars(loading ? [] : asset?.bars ?? []), [asset?.bars, loading]);
+  const bars = useMemo(() => normalizeBars(history?.bars ?? []), [history?.bars]);
   const intraday = bars[0]?.time.length > 10;
   const recent = picked ?? bars.at(-1);
   const minTick = bars.length && Math.abs(bars.at(-1)!.close) < 1 ? 0.00000001 : 0.01;
@@ -61,11 +104,7 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
     node.showModal();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const app = window.Telegram?.WebApp;
-    const enter = app && !app.isFullscreen && app.isVersionAtLeast?.("8.0") && app.requestFullscreen;
-    if (enter) { try { app.requestFullscreen?.(); } catch { /* The in-app dialog still fills the viewport. */ } }
     return () => {
-      if (enter) { try { app.exitFullscreen?.(); } catch { /* Older clients can keep the in-app view. */ } }
       document.body.style.overflow = previousOverflow;
       node.close();
     };
@@ -110,7 +149,8 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
     indicator.current = average;
     const points = new Map(bars.map(bar => [bar.stamp, bar]));
     chart.subscribeCrosshairMove(event => setPicked(typeof event.time === "number" ? points.get(event.time) : undefined));
-    chart.timeScale().fitContent();
+    const scale = chart.timeScale();
+    scale.setVisibleLogicalRange({ from: Math.max(-1, bars.length - 61), to: bars.length + 2 });
     return () => { main.current = null; indicator.current = null; chart.remove(); };
   }, [bars, intraday, minTick]);
 
@@ -138,13 +178,14 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
   return <dialog ref={dialog} className="chart-workspace" aria-labelledby="chart-terminal-title"
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="chart-workspace-header">
-      <div><h2 id="chart-terminal-title">{ticker}</h2><small>{[asset?.source, asset?.interval, intraday && "UTC"].filter(Boolean).join(" · ")}</small></div>
-      <strong>{formatQuote(asset?.price, ticker, asset?.currency)}</strong>
-      <button type="button" className="text-action" onClick={onClose}>Готово</button>
+      <div><h2 id="chart-terminal-title">{ticker}</h2><small>{[
+        history?.source, history && intervalNames.get(history.interval), intraday && "UTC",
+      ].filter(Boolean).join(" · ")}</small></div>
+      <strong>{formatQuote(bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</strong>
     </header>
-    <div className="terminal-chart-periods chart-workspace-periods" aria-label="Период терминала">
-      {chartPeriods.map(([label, id]) => <button key={id} type="button" aria-pressed={period === id}
-        onClick={() => { if (id !== period) { setPicked(undefined); onPeriod(id); } }}>{label}</button>)}
+    <div className="terminal-chart-periods chart-workspace-periods" aria-label="Интервал свечей">
+      {intervals.map(([id, label]) => <button key={id} type="button" aria-pressed={interval === id}
+        onClick={() => { if (id !== interval) { setPicked(undefined); setInterval(id); } }}>{label}</button>)}
     </div>
     <div className="chart-workspace-readout">
       {recent && <><time dateTime={recent.time}>{barDate.format(recent.stamp * 1000)}{intraday && ` · ${barTime.format(recent.stamp * 1000)}`}</time>
@@ -154,9 +195,11 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
     </div>
     <div className="chart-workspace-plot">
       <div ref={surface} className="chart-workspace-surface" aria-label={`Интерактивный график ${ticker}`}/>
-      {bars.length < 2 && <p role="status">{loading ? "Загружаем выбранный период…" : "Нет истории за выбранный период."}</p>}
+      {bars.length < 2 && <p role="status">{loading ? "Загружаем историю…" : error ? "Источник временно недоступен." : "Недостаточно свечей для графика."}
+        {!loading && !preview && <button className="text-action" onClick={() => setAttempt(value => value + 1)}>Повторить</button>}</p>}
     </div>
-    {asset?.chart_note && !loading && <small className="chart-workspace-note">{asset.chart_note}</small>}
+    <small className="chart-workspace-note">{bars.length > 0 && `${barDate.format(bars[0].stamp * 1000)} — ${barDate.format(bars.at(-1)!.stamp * 1000)} · свечей: ${bars.length}`}
+      {history && history.interval !== interval && " · Резервный интервал"}</small>
     <div className="chart-workspace-tools">
       <button type="button" aria-pressed={study} disabled={bars.length < 20} onClick={() => setStudy(value => !value)}>SMA 20</button>
       <details>
@@ -173,5 +216,9 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
       </details>
       <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView</a>
     </div>
+    <footer className="chart-workspace-navigation">
+      <button type="button" onClick={onClose}>‹ К активу</button>
+      <button type="button" onClick={onHome}>На главную</button>
+    </footer>
   </dialog>;
 }
