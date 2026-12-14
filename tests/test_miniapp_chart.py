@@ -75,6 +75,31 @@ class ChartSummaryTests(unittest.TestCase):
         self.assertEqual(result["session"]["previous_close"], 103)
         self.assertIn("дневные", result["chart_note"])
 
+    def test_news_futures_card_and_terminal_use_same_symbol_daily_fallback(self):
+        daily = [{**bar(day, 5, 5.2, 250), "time": day}
+                 for day in ("2026-12-10", "2026-12-11")]
+        for ticker, unit in (("HG=F", "фунт"), ("ALI=F", "метрическая тонна")):
+            with (
+                self.subTest(ticker=ticker),
+                patch.object(miniapp_market, "_CACHE", {}),
+                patch.object(miniapp_market.miniapp_chart, "history",
+                             side_effect=lambda symbol, period, resolution:
+                             daily if (symbol, period, resolution) == (ticker, "1mo", "1d") else []),
+                patch.object(miniapp_market.miniapp_history, "fallback",
+                             return_value=([], [], "", "5m")),
+                patch.object(miniapp_market.charting, "_fetch_yfinance_info", return_value=None),
+            ):
+                card = miniapp_market.asset(ticker, "1d")
+                self.assertEqual(card["symbol"], ticker)
+                self.assertEqual(card["exchange"], "COMEX")
+                self.assertEqual(card["quote_unit"], unit)
+                self.assertEqual(card["currency"], "USD")
+                self.assertEqual(card["bars"], daily)
+                self.assertEqual(card["observed_at"], "2026-12-11")
+                self.assertEqual(card["interval"], "1d")
+                self.assertEqual(miniapp_market.terminal_history(ticker, "5m"),
+                                 {"bars": daily, "interval": "1d", "source": "Yahoo Finance"})
+
     def test_intraday_uses_previous_session_even_when_daily_already_has_today(self):
         then = bar("2026-12-07", 100, 103, 200)
         today = bar("2026-12-08", 102, 110, 50)

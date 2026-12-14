@@ -144,6 +144,16 @@ class YahooPriceCooldownTests(unittest.TestCase):
         self.assertIn("GC=F", charting._YFINANCE_SYMBOL_COOLDOWNS)
         self.assertNotIn("AAPL", charting._YFINANCE_SYMBOL_COOLDOWNS)
 
+    def test_empty_intraday_does_not_block_daily_history_for_same_futures(self):
+        empty, valid = Mock(empty=True), Mock(empty=False)
+        ticker = Mock()
+        ticker.history.side_effect = [empty, valid]
+        with patch.dict(sys.modules, {"yfinance": types.SimpleNamespace(Ticker=Mock(return_value=ticker))}):
+            self.assertIsNone(charting._fetch_yfinance_history("HG=F", "1d", "5m"))
+            self.assertIsNone(charting._fetch_yfinance_history("HG=F", "1d", "5m"))
+            self.assertIs(charting._fetch_yfinance_history("HG=F", "1mo", "1d"), valid)
+        self.assertEqual(ticker.history.call_count, 2)
+
     def test_symbol_cooldown_cache_is_bounded_for_many_failed_tickers(self):
         now = 1000.0
         for index in range(charting._YFINANCE_SYMBOL_COOLDOWN_MAX_ENTRIES + 20):

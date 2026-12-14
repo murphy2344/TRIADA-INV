@@ -17,6 +17,10 @@ _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_LOCK = threading.Lock()
 _TICKER_RE = re.compile(r"^[A-Z0-9.^=-]{1,15}$")
 _PERIODS = set(miniapp_chart.INTERVALS)
+FUTURES_METADATA = {
+    "HG=F": ("Фьючерс на медь", "COMEX", "USD", "фунт"),
+    "ALI=F": ("Фьючерс на алюминий", "COMEX", "USD", "метрическая тонна"),
+}
 MARKET_SYMBOLS = ("SPY", "QQQ", "BTC-USD")
 
 
@@ -127,6 +131,10 @@ TERMINAL_HISTORY = {"1m": "5d", "5m": "5d", "15m": "5d", "30m": "1mo",
                     "1h": "1mo", "1d": "1y", "1wk": "5y"}
 
 
+def _recent_daily(ticker: str):
+    return _cached(f"daily-month:{ticker}", 180, lambda: miniapp_chart.history(ticker, "1mo", "1d"))
+
+
 def terminal_history(ticker_raw: str, interval: str, period: str | None = None) -> dict[str, Any]:
     ticker = normalize_ticker(ticker_raw)
     if interval not in TERMINAL_HISTORY:
@@ -152,6 +160,10 @@ def terminal_history(ticker_raw: str, interval: str, period: str | None = None) 
                 or (len(bars) < 2 and len(fallback) >= 2)
             ):
                 bars, source, resolution = fallback, fallback_source, effective
+        if len(bars) < 2 and interval.endswith(("m", "h")):
+            daily = _recent_daily(ticker)
+            if len(daily) >= 2:
+                bars, source, resolution = miniapp_history.window(daily, period, "1d"), "Yahoo Finance", "1d"
         return {"bars": bars[-550:], "interval": resolution, "source": source if bars else None}
 
     return _cached(f"terminal-history:{ticker}:{interval}:{period}", 90, load)
@@ -170,8 +182,10 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             fallback_bars, fallback_daily, fallback_source, fallback_interval = miniapp_history.fallback(ticker, period, interval, _cached)
             if fallback_bars or fallback_daily:
                 bars, daily, source, interval = fallback_bars, fallback_daily, fallback_source, fallback_interval
-            elif len(daily) > 1:
-                bars, interval = daily, "1d"
+            elif interval.endswith(("m", "h")):
+                daily = _recent_daily(ticker) if len(daily) < 2 else daily
+                if len(daily) >= 2:
+                    bars, interval = miniapp_history.window(daily, period, "1d"), "1d"
         if not daily and interval == "1d":
             daily = bars
         session = miniapp_chart.session_summary(daily, bars if interval.endswith(("m", "h")) else [])
@@ -202,6 +216,7 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             volumes = [bar.get("volume") for bar in daily[-20:]]
             if all(volume is not None for volume in volumes) and sum(volumes) > 0:
                 average_volume = sum(volumes) / len(volumes)
+        name, exchange, currency, unit = FUTURES_METADATA.get(ticker, (ticker, "", "", ""))
         return {
             **current,
             "bars": bars, "interval": interval, "session": session,
@@ -212,10 +227,11 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
                 "Доступна только недавняя дневная история."
                 if period not in {"1d", "5d"} and bars is daily and len(bars) <= 5 else ""
             ),
-            "name": str(info.get("longName") or info.get("shortName") or ticker)[:120],
-            "exchange": str(info.get("exchange") or info.get("fullExchangeName") or "")[:60],
-            "currency": str(info.get("currency") or "")[:10],
-            "instrument_type": str(info.get("quoteType") or "")[:25],
+            "name": str(info.get("longName") or info.get("shortName") or name)[:120],
+            "exchange": str(info.get("exchange") or info.get("fullExchangeName") or exchange)[:60],
+            "currency": str(info.get("currency") or currency)[:10],
+            "instrument_type": str(info.get("quoteType") or ("FUTURE" if ticker.endswith("=F") else ""))[:25],
+            "quote_unit": unit,
             "market_cap": _finite(info.get("marketCap")),
             "trailing_pe": _finite(info.get("trailingPE")),
             "forward_pe": _finite(info.get("forwardPE")),

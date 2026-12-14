@@ -1,3 +1,4 @@
+import FuturesChart, { futuresContract } from "./FuturesChart";
 import { PilotPanel, usePilot } from "./Pilot";
 import { SectorHeatmap } from "./SectorHeatmap";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -330,7 +331,8 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const newsAliases = ticker === "^GSPC" || ticker === "SPY" ? ["^GSPC", "SPX", "SPY"] : [ticker];
   const relatedNews = stories.filter(story =>
     affectedSymbols(story).some(symbol => newsAliases.includes(symbol))).slice(0, 4);
-  const currency = quoteCurrency(ticker, asset?.currency);
+  const contract = futuresContract(ticker);
+  const currency = quoteCurrency(ticker, asset?.currency || (contract ? "USD" : undefined));
   const displayPrice = formatQuote(asset?.price, ticker, currency);
   const lastBar = asset?.observed_at;
   const chartDate = lastBar && (lastBar.length === 10
@@ -349,7 +351,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
     <>
       <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
-        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange, currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
+        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? contract?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange || (contract ? "COMEX" : ""), contract ? `USD / ${contract.unit}` : currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
         <div className="asset-quote"><strong>{loading && !asset ? "…" : displayPrice}</strong>
           {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${formatQuote(dayDelta, ticker, currency)} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
@@ -363,7 +365,9 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
       <div className="chart-terminal-entry">
         <button className="text-action" type="button" onClick={() => setTerminal(true)}>Развернуть график ↗</button>
       </div>
-      <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>
+      {!preview && contract && !loading && (asset?.bars?.length ?? 0) < 2
+        ? <FuturesChart ticker={ticker}/>
+        : <PriceChart key={period} asset={asset} period={period} loading={loading} onPeriod={onPeriod}/>}
       {terminal && <Suspense fallback={<p role="status">Открываем график…</p>}>
         <ChartTerminal ticker={ticker} asset={asset} initData={initData} preview={preview}
           onHome={onHome} onClose={() => setTerminal(false)}/>
