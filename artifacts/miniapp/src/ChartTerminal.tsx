@@ -1,3 +1,4 @@
+import FuturesChart, { futuresContract } from "./FuturesChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
@@ -109,6 +110,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   const response = remote?.interval === interval && remote.period === period && remote.attempt === attempt ? remote : undefined;
   const history = demo ?? response?.data;
   const loading = !preview && !response;
+  const fallbackChart = !preview && !loading && Boolean(futuresContract(ticker));
   const error = !preview && response?.data === null;
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -358,7 +360,8 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     </div>
     <div className="chart-workspace-plot">
       <div ref={surface} className="chart-workspace-surface" aria-label={`Интерактивный график ${ticker}`}/>
-      {bars.length < 2 && <p role="status">{loading ? "Загружаем историю…" : error ? "Источник временно недоступен." : "Недостаточно свечей для графика."}
+      {bars.length < 2 && fallbackChart && <FuturesChart ticker={ticker}/>}
+      {bars.length < 2 && !fallbackChart && <p role="status">{loading ? "Загружаем историю…" : error ? "Источник временно недоступен." : "Недостаточно свечей для графика."}
         {!loading && !preview && <button className="text-action" onClick={() => setAttempt(value => value + 1)}>Повторить</button>}</p>}
     </div>
     <small className="chart-workspace-note">{bars.length > 0 && `${barDate.format(bars[0].stamp * 1000)} — ${barDate.format(bars.at(-1)!.stamp * 1000)} · свечей: ${bars.length}`}
