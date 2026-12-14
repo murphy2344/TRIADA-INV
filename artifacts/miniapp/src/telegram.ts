@@ -6,6 +6,10 @@ export interface TelegramWebApp {
   };
   ready(): void;
   expand(): void;
+  isFullscreen?: boolean;
+  isVersionAtLeast?(version: string): boolean;
+  requestFullscreen?(): void;
+  exitFullscreen?(): void;
   setHeaderColor?(color: string): void;
   setBackgroundColor?(color: string): void;
 }

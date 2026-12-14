@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "lightweight-charts": "5.2.0",
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
