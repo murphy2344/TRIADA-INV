@@ -329,13 +329,17 @@ def _fetch_yfinance_history(
 
     import yfinance as yf
 
+    # An empty short window can be normal for thinly traded instruments.
+    # Keep it from locking out daily history or a wider intraday window.
+    history_key = f"{ticker}:{interval}:{period}" if interval and start is None else ticker
     with _YFINANCE_LOCK:
         now = time.monotonic()
-        symbol_cooldown = _YFINANCE_SYMBOL_COOLDOWNS.get(ticker, 0.0)
+        symbol_cooldown = max(_YFINANCE_SYMBOL_COOLDOWNS.get(ticker, 0.0),
+                              _YFINANCE_SYMBOL_COOLDOWNS.get(history_key, 0.0))
         if now < symbol_cooldown:
             return None
         if symbol_cooldown:
-            _YFINANCE_SYMBOL_COOLDOWNS.pop(ticker, None)
+            _YFINANCE_SYMBOL_COOLDOWNS.pop(history_key, None)
         if now < _YFINANCE_COOLDOWN_UNTIL:
             if not _YFINANCE_COOLDOWN_LOGGED:
                 logger.warning(
@@ -397,7 +401,7 @@ def _fetch_yfinance_history(
                     ticker, _YFINANCE_RATE_LIMIT_SECONDS,
                 )
             else:
-                _set_yfinance_symbol_cooldown(ticker)
+                _set_yfinance_symbol_cooldown(history_key)
                 logger.warning(
                     "Yahoo Finance history failed for %s (%s); cooling down this symbol for %ss",
                     ticker, type(exc).__name__, _YFINANCE_SYMBOL_COOLDOWN_SECONDS,
@@ -417,14 +421,14 @@ def _fetch_yfinance_history(
             return None
 
         if data is None or data.empty:
-            _set_yfinance_symbol_cooldown(ticker)
+            _set_yfinance_symbol_cooldown(history_key)
             logger.warning(
                 "Yahoo Finance returned empty history for %s; cooling down this symbol for %ss",
                 ticker, _YFINANCE_SYMBOL_COOLDOWN_SECONDS,
             )
             return None
 
-        _YFINANCE_SYMBOL_COOLDOWNS.pop(ticker, None)
+        _YFINANCE_SYMBOL_COOLDOWNS.pop(history_key, None)
         _YFINANCE_COOLDOWN_UNTIL = 0.0
         _YFINANCE_COOLDOWN_REASON = ""
         _YFINANCE_COOLDOWN_LOGGED = False
