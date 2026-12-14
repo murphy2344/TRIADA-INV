@@ -78,7 +78,7 @@ export default function ChartTerminal({ ticker, asset, period, loading, onPeriod
     const chart = createChart(node, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "#0b0c0e" }, textColor: "#a9afb8", attributionLogo: true },
-      localization: { locale: "ru-RU", priceFormatter: value => precision.format(value) },
+      localization: { locale: "ru-RU", priceFormatter: (value: number) => precision.format(value) },
       grid: { vertLines: { color: "#1d2025" }, horzLines: { color: "#1d2025" } },
       rightPriceScale: { borderColor: "#24272c", scaleMargins: { top: .1, bottom: .24 } },
       timeScale: { borderColor: "#24272c", timeVisible: intraday, secondsVisible: false, rightOffset: 3 },
