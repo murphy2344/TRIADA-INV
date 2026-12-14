@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { AssetDetail, PriceBar } from "./api";
 
-const periods = [
+export const chartPeriods = [
   ["1 день", "1d"], ["1 нед", "5d"], ["1 мес", "1mo"], ["3 мес", "3mo"],
   ["6 мес", "6mo"], ["С начала года", "ytd"], ["1 год", "1y"], ["2 года", "2y"],
   ["5 лет", "5y"], ["10 лет", "10y"],
@@ -157,7 +157,7 @@ export function PriceChart({ asset, period, loading, onPeriod }: {
 
   return <section className="panel terminal-chart" aria-label="График инструмента">
     <div className="terminal-chart-periods" aria-label="Период графика">
-      {periods.map(([label, id]) => <button key={id} onClick={() => onPeriod(id)} aria-pressed={period === id}>{label}</button>)}
+      {chartPeriods.map(([label, id]) => <button key={id} onClick={() => onPeriod(id)} aria-pressed={period === id}>{label}</button>)}
     </div>
     {bars.length > 1 && <div className="terminal-chart-tools">
       <button disabled={!candleAvailable} aria-pressed={mode === "candles"} onClick={() => setMode(mode === "line" ? "candles" : "line")}>Свечи</button>
