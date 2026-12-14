@@ -43,6 +43,21 @@ class ChartSummaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 miniapp_market.terminal_history("NVDA", "2s")
 
+    def test_terminal_presets_load_and_cache_each_period_separately(self):
+        monthly = [bar(f"2026-12-{day:02}", 127, 128, 250) for day in range(1, 21)]
+        quarterly = [bar("2026-10-01", 120, 122, 200), *monthly]
+        with (
+            patch.object(miniapp_market, "_CACHE", {}),
+            patch.object(miniapp_market.miniapp_chart, "history", side_effect=[monthly, quarterly]) as history,
+        ):
+            self.assertEqual(miniapp_market.terminal_history("NVDA", "1d", "1mo")["bars"], monthly)
+            self.assertEqual(miniapp_market.terminal_history("NVDA", "1d", "3mo")["bars"], quarterly)
+            self.assertEqual(miniapp_market.terminal_history("NVDA", "1d", "1mo")["bars"], monthly)
+            self.assertEqual([call.args for call in history.call_args_list],
+                             [("NVDA", "1mo", "1d"), ("NVDA", "3mo", "1d")])
+            with self.assertRaisesRegex(ValueError, "invalid_period"):
+                miniapp_market.terminal_history("NVDA", "5m", "10y")
+
     def test_asset_keeps_daily_fallback_resolution_and_source(self):
         daily = [
             {**bar("2026-12-07", 100, 103, 200), "time": "2026-12-07"},

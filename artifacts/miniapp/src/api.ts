@@ -247,8 +247,9 @@ export function getTerminalSection(initData: string, ticker: string, section: Te
   return apiRequest<TerminalData>(`/api/miniapp/terminal/${section}/${encodeURIComponent(ticker)}`, initData, { signal });
 }
 
-export function getChartHistory(initData: string, ticker: string, interval: string, signal: AbortSignal) {
+export function getChartHistory(initData: string, ticker: string, interval: string, period: string, signal: AbortSignal) {
   const params = new URLSearchParams({ interval });
+  if (period) params.set("period", period);
   return apiRequest<{ bars: PriceBar[]; interval: string; source: string | null }>(
     `/api/miniapp/chart-history/${encodeURIComponent(ticker)}?${params}`, initData, { signal },
   );

@@ -924,7 +924,13 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .chart-workspace-header h2 { margin: 0; font-size: 19px; }
 .chart-workspace-header strong { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .chart-workspace-header small, .chart-workspace-note, .chart-workspace-readout { color: #a9afb8; font-size: 12px; }
-.chart-workspace-periods { overflow: auto; margin-block: 4px; }
+.chart-workspace-controls { min-width: 0; }
+.chart-workspace-range { display: flex; align-items: center; gap: 8px; color: #a9afb8; font-size: 13px; }
+.chart-workspace-range select {
+  color: #e8ebef; background: #191c22; border: 0; border-radius: 9px;
+  min-height: 38px; padding: 0 8px; font: inherit; color-scheme: dark;
+}
+.chart-workspace-periods { overflow: auto; margin-block: 4px; padding-inline: 0; }
 .chart-workspace-readout { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 24px; padding: 5px 0; font-variant-numeric: tabular-nums; }
 .chart-workspace-plot { position: relative; min-height: 0; isolation: isolate; }
 .chart-workspace-surface { position: absolute; inset: 0; }
