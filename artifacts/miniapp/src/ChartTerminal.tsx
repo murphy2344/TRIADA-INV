@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
-  type IPriceLine, type ISeriesApi, type UTCTimestamp,
+  PriceScaleMode, type IChartApi, type ISeriesApi, type UTCTimestamp,
 } from "lightweight-charts";
+import { ChevronLeft, Home, RotateCcw, Ruler, SlidersHorizontal } from "lucide-react";
+import { ema, macd, rsi, sma } from "./chartStudies";
 import { getChartHistory, type AssetDetail, type PriceBar } from "./api";
 import { chartPeriods } from "./PriceChart";
 import { formatQuote } from "./marketFormat";
@@ -12,10 +14,25 @@ const barDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone
 const barTime = new Intl.DateTimeFormat("ru-RU", { timeStyle: "short", timeZone: "UTC" });
 const precision = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 });
 const compact = new Intl.NumberFormat("ru-RU", { notation: "compact" });
+const signedPercent = new Intl.NumberFormat("ru-RU", {
+  style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero",
+});
+const signedPrice = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 8, signDisplay: "exceptZero",
+});
 const up = "#8bc5ac";
 const down = "#e68e91";
 
 type ChartPoint = PriceBar & { stamp: UTCTimestamp };
+type Measurement = { start?: ChartPoint; end?: ChartPoint };
+type Oscillator = "" | "rsi" | "macd";
+
+function fitChart(chart: IChartApi, count: number, period: string) {
+  chart.priceScale("right").applyOptions({ autoScale: true });
+  const scale = chart.timeScale();
+  if (period) scale.fitContent();
+  else scale.setVisibleLogicalRange({ from: Math.max(-1, count - 61), to: count + 2 });
+}
 function normalizeBars(bars: PriceBar[]) {
   const valid = new Map<number, ChartPoint>();
   for (const bar of bars) {
@@ -23,6 +40,10 @@ function normalizeBars(bars: PriceBar[]) {
     if (Number.isFinite(stamp) && Number.isFinite(bar.close)) valid.set(stamp, { ...bar, stamp });
   }
   return [...valid.values()].sort((a, b) => a.stamp - b.stamp);
+}
+
+function studyPoints(values: Array<number | null>, bars: ChartPoint[]) {
+  return values.flatMap((value, i) => value === null ? [] : [{ time: bars[i].stamp, value }]);
 }
 
 function hasCandle(bar: ChartPoint): bar is ChartPoint & { open: number; high: number; low: number } {
@@ -91,10 +112,23 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   const error = !preview && response?.data === null;
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const main = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | null>(null);
-  const indicator = useRef<ISeriesApi<"Line"> | null>(null);
+  const plot = useRef<{
+    chart: IChartApi;
+    candles: ISeriesApi<"Candlestick"> | null;
+    line: ISeriesApi<"Line">;
+    volume: ISeriesApi<"Histogram">;
+    smaLine: ISeriesApi<"Line">;
+    emaLine: ISeriesApi<"Line">;
+    ruler: ISeriesApi<"Line">;
+  } | null>(null);
   const [picked, setPicked] = useState<ChartPoint>();
-  const [study, setStudy] = useState(false);
+  const [chartType, setChartType] = useState<"candles" | "line">("candles");
+  const [showVolume, setShowVolume] = useState(true);
+  const [showSma, setShowSma] = useState(false);
+  const [showEma, setShowEma] = useState(false);
+  const [logScale, setLogScale] = useState(false);
+  const [oscillator, setOscillator] = useState<Oscillator>("");
+  const [measurement, setMeasurement] = useState<Measurement | null>(null);
   const [draft, setDraft] = useState("");
   const storageKey = `triada:chart-levels:v1:${ticker}`;
   const [levels, setLevels] = useState<number[]>(() => {
@@ -106,8 +140,28 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   });
   const [localOnly, setLocalOnly] = useState(false);
   const bars = useMemo(() => normalizeBars(history?.bars ?? []), [history?.bars]);
-  const intraday = bars[0]?.time.length > 10;
+  const candleBars = useMemo(() => bars.filter(hasCandle), [bars]);
+  const canShowCandles = bars.length >= 2 && candleBars.length === bars.length;
+  const hasVolume = bars.some(bar => bar.volume != null && Number.isFinite(bar.volume) && bar.volume >= 0);
+  const canUseLog = bars.length >= 2 && bars.every(bar => bar.close > 0 && (bar.low ?? bar.close) > 0);
+  const intraday = Boolean(bars[0] && bars[0].time.length > 10);
+  const closes = useMemo(() => bars.map(bar => bar.close), [bars]);
+  const studies = useMemo(() => ({
+    sma: sma(closes, 20), ema: ema(closes, 20), rsi: rsi(closes, 14), macd: macd(closes),
+  }), [closes]);
+  const start = measurement?.start;
+  const end = measurement?.end;
+  const delta = start && end ? end.close - start.close : null;
+  const distance = start && end ? Math.abs(bars.indexOf(end) - bars.indexOf(start)) : 0;
   const recent = picked ?? bars.at(-1);
+  const recentIndex = picked ? bars.indexOf(picked) : bars.length - 1;
+  const studyReadout = [
+    { label: "SMA 20", value: showSma ? studies.sma[recentIndex] : null, color: "sma" },
+    { label: "EMA 20", value: showEma ? studies.ema[recentIndex] : null, color: "ema" },
+    { label: "RSI 14", value: oscillator === "rsi" ? studies.rsi[recentIndex] : null, color: "rsi" },
+    { label: "MACD", value: oscillator === "macd" && bars.length >= 34 ? studies.macd.lines[recentIndex - 25] : null, color: "ema" },
+    { label: "Сигнал", value: oscillator === "macd" ? studies.macd.signal[recentIndex - 25] : null, color: "sma" },
+  ].filter(item => item.value != null);
   const minTick = bars.length && Math.abs(bars.at(-1)!.close) < 1 ? 0.00000001 : 0.01;
 
   useEffect(() => {
@@ -125,6 +179,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   useEffect(() => {
     const node = surface.current;
     setPicked(undefined);
+    setMeasurement(current => current ? {} : null);
     if (!node || bars.length < 2) return;
     const chart = createChart(node, {
       autoSize: true,
@@ -132,53 +187,114 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       localization: { locale: "ru-RU", priceFormatter: (value: number) => precision.format(value) },
       grid: { vertLines: { color: "#1d2025" }, horzLines: { color: "#1d2025" } },
       rightPriceScale: { borderColor: "#24272c", scaleMargins: { top: .1, bottom: .24 } },
-      timeScale: { borderColor: "#24272c", timeVisible: intraday, secondsVisible: false, rightOffset: 3 },
+      timeScale: { borderColor: "#24272c", timeVisible: intraday, secondsVisible: false, rightOffsetPixels: 12 },
       crosshair: { mode: CrosshairMode.Normal },
       handleScale: { pinch: true, mouseWheel: true, axisPressedMouseMove: true },
       handleScroll: { pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
     });
-    const candleBars = bars.filter(hasCandle);
     const priceFormat = { precision: minTick === .01 ? 2 : 8, minMove: minTick };
-    if (candleBars.length >= 2 && candleBars.length === bars.length) {
-      const candles = chart.addSeries(CandlestickSeries, { upColor: up, downColor: down,
-        wickUpColor: up, wickDownColor: down, borderVisible: false, priceFormat });
-      candles.setData(candleBars.map(({ stamp: time, open, high, low, close }) => ({ time, open, high, low, close })));
-      main.current = candles;
-    } else {
-      const line = chart.addSeries(LineSeries, { color: up, lineWidth: 2, priceFormat });
-      line.setData(bars.map(({ stamp: time, close: value }) => ({ time, value })));
-      main.current = line;
-    }
+    const candles = canShowCandles ? chart.addSeries(CandlestickSeries, {
+      upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false, priceFormat,
+    }) : null;
+    candles?.setData(candleBars.map(({ stamp: time, open, high, low, close }) => ({ time, open, high, low, close })));
+    const line = chart.addSeries(LineSeries, { color: up, lineWidth: 2, priceFormat, visible: !candles });
+    line.setData(bars.map(({ stamp: time, close: value }) => ({ time, value })));
     const volume = chart.addSeries(HistogramSeries, { priceScaleId: "", priceFormat: { type: "volume" },
       lastValueVisible: false, priceLineVisible: false });
     volume.priceScale().applyOptions({ scaleMargins: { top: .82, bottom: 0 } });
     volume.setData(bars.flatMap(bar => bar.volume != null && Number.isFinite(bar.volume) && bar.volume >= 0
       ? [{ time: bar.stamp, value: bar.volume, color: bar.open == null || bar.close >= bar.open ? "#355a4b" : "#643d42" }] : []));
-    const average = chart.addSeries(LineSeries, { color: "#cfaf76", lineWidth: 1, visible: false,
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-    average.setData(bars.slice(19).map((bar, i) => ({ time: bar.stamp,
-      value: bars.slice(i, i + 20).reduce((sum, item) => sum + item.close, 0) / 20 })));
-    indicator.current = average;
+    const overlayOptions = { visible: false, lastValueVisible: false, priceLineVisible: false,
+      crosshairMarkerVisible: false, lineWidth: 1 as const };
+    const smaLine = chart.addSeries(LineSeries, { ...overlayOptions, color: "#cfaf76" });
+    const emaLine = chart.addSeries(LineSeries, { ...overlayOptions, color: "#84ade8" });
+    const ruler = chart.addSeries(LineSeries, {
+      ...overlayOptions, color: "#d8dee8", lineStyle: LineStyle.Dashed, pointMarkersVisible: true,
+    });
+
+    smaLine.setData(studyPoints(studies.sma, bars));
+    emaLine.setData(studyPoints(studies.ema, bars));
+    plot.current = { chart, candles, line, volume, smaLine, emaLine, ruler };
     const points = new Map(bars.map(bar => [bar.stamp, bar]));
-    chart.subscribeCrosshairMove(event => setPicked(typeof event.time === "number" ? points.get(event.time) : undefined));
-    const scale = chart.timeScale();
-    if (period) scale.fitContent();
-    else scale.setVisibleLogicalRange({ from: Math.max(-1, bars.length - 61), to: bars.length + 2 });
-    return () => { main.current = null; indicator.current = null; chart.remove(); };
-  }, [bars, intraday, minTick, period]);
+    chart.subscribeCrosshairMove(event => {
+      setPicked(typeof event.time === "number" ? points.get(event.time) : undefined);
+    });
+    chart.subscribeClick(event => {
+      const point = typeof event.time === "number" ? points.get(event.time) : undefined;
+      if (!point) return;
+      setMeasurement(current => {
+        if (!current) return null;
+        if (!current.start || current.end) return { start: point };
+        return current.start === point ? current : { start: current.start, end: point };
+      });
+    });
+    fitChart(chart, bars.length, period);
+    return () => { plot.current = null; chart.remove(); };
+  }, [bars, candleBars, canShowCandles, intraday, minTick, period, studies]);
 
   useEffect(() => {
-    indicator.current?.applyOptions({ visible: study });
-  }, [bars, study]);
+    const current = plot.current;
+    if (!current) return;
+    const showCandles = chartType === "candles" && canShowCandles;
+    current.candles?.applyOptions({ visible: showCandles });
+    current.line.applyOptions({ visible: !showCandles });
+    current.volume.applyOptions({ visible: showVolume });
+    current.smaLine.applyOptions({ visible: showSma });
+    current.emaLine.applyOptions({ visible: showEma });
+    current.chart.priceScale("right").applyOptions({
+      mode: logScale && canUseLog ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+      scaleMargins: { top: .1, bottom: showVolume && hasVolume ? .23 : .12 },
+    });
+  }, [bars, canShowCandles, canUseLog, chartType, hasVolume, logScale, showEma, showSma, showVolume]);
 
   useEffect(() => {
-    const series = main.current;
-    if (!series) return;
-    const lines: IPriceLine[] = levels.map(price => series.createPriceLine({
+    const current = plot.current;
+    if (!current || !oscillator || bars.length < (oscillator === "rsi" ? 15 : 34)) return;
+    const { chart } = current;
+    const decoration = { priceLineVisible: false, lastValueVisible: false };
+    const lineOptions = { ...decoration, lineWidth: 1 as const };
+    const pane = chart.addPane();
+    pane.setHeight(90);
+    if (oscillator === "rsi") {
+      const study = pane.addSeries(LineSeries, {
+        ...lineOptions, color: "#a6baf2",
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+      });
+      study.setData(studyPoints(studies.rsi, bars));
+      for (const price of [30, 70]) {
+        study.createPriceLine({ price, color: "#666e83", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+      }
+    } else {
+      const { lines, signal, histogram } = studies.macd;
+      const points = bars.slice(25);
+      const barsSeries = pane.addSeries(HistogramSeries, decoration);
+      barsSeries.setData(studyPoints(histogram, points).map(point => ({
+        ...point, color: point.value >= 0 ? "#355a4b" : "#643d42",
+      })));
+      pane.addSeries(LineSeries, { ...lineOptions, color: "#84ade8" }).setData(studyPoints(lines, points));
+      pane.addSeries(LineSeries, { ...lineOptions, color: "#cfaf76" }).setData(studyPoints(signal, points));
+    }
+    return () => { if (plot.current === current) chart.removePane(pane.paneIndex()); };
+  }, [bars, oscillator, studies]);
+
+  useEffect(() => {
+    const ruler = plot.current?.ruler;
+    if (!ruler) return;
+    const points = start && bars.includes(start) ? [start] : [];
+    if (end && bars.includes(end)) points.push(end);
+    ruler.setData(points.sort((a, b) => a.stamp - b.stamp).map(bar => ({ time: bar.stamp, value: bar.close })));
+    ruler.applyOptions({ visible: points.length > 0 });
+  }, [bars, start, end]);
+
+  useEffect(() => {
+    const current = plot.current;
+    if (!current) return;
+    const series = chartType === "candles" && current.candles ? current.candles : current.line;
+    const lines = levels.map(price => series.createPriceLine({
       price, color: "#cfaf76", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true,
     }));
-    return () => { if (main.current === series) lines.forEach(line => series.removePriceLine(line)); };
-  }, [bars, levels]);
+    return () => { if (plot.current === current) lines.forEach(line => series.removePriceLine(line)); };
+  }, [bars, chartType, levels]);
 
   const parsed = Number(draft.replace(",", "."));
   const canAdd = Number.isFinite(parsed) && parsed > 0 && !levels.includes(parsed) && levels.length < 12;
@@ -191,10 +307,16 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   return <dialog ref={dialog} className="chart-workspace" aria-labelledby="chart-terminal-title"
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="chart-workspace-header">
+      <button type="button" className="chart-workspace-icon" aria-label="К активу" title="К активу" onClick={onClose}>
+        <ChevronLeft size={23} strokeWidth={1.7} aria-hidden="true"/>
+      </button>
       <div><h2 id="chart-terminal-title">{ticker}</h2><small>{[
         history?.source, history && intervalNames.get(history.interval), intraday && "UTC",
       ].filter(Boolean).join(" · ")}</small></div>
       <strong>{formatQuote(bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</strong>
+      <button type="button" className="chart-workspace-icon" aria-label="На главную" title="На главную" onClick={onHome}>
+        <Home size={19} strokeWidth={1.6} aria-hidden="true"/>
+      </button>
     </header>
     <div className="chart-workspace-controls">
       <label className="chart-workspace-range">Период
@@ -208,22 +330,31 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
           {chartPeriods.map(([label, id]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
-      <div className="terminal-chart-periods chart-workspace-periods" role="group" aria-label="Интервал свечей">
-      {intervals.map(([id, label]) => <button key={id} type="button" aria-pressed={interval === id}
-        onClick={() => {
-          if (id !== interval) {
-            setPicked(undefined);
-            setPeriod("");
-            setInterval(id);
-          }
-        }}>{label}</button>)}
-      </div>
+      <label className="chart-workspace-range">Свеча
+        <select value={interval} onChange={event => {
+          setPicked(undefined);
+          setPeriod("");
+          setInterval(event.target.value);
+        }}>
+          {intervals.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
     </div>
     <div className="chart-workspace-readout">
-      {recent && <><time dateTime={recent.time}>{barDate.format(recent.stamp * 1000)}{intraday && ` · ${barTime.format(recent.stamp * 1000)}`}</time>
-        <span>{[["Откр.", recent.open], ["Макс.", recent.high], ["Мин.", recent.low], ["Закр.", recent.close]]
-          .flatMap(([label, value]) => typeof value === "number" ? [`${label} ${precision.format(value)}`] : []).join(" · ")}
-          {recent.volume != null && ` · Объём ${compact.format(recent.volume)}`}</span></>}
+      {measurement
+        ? <span role="status">{delta !== null && start
+          ? `${signedPrice.format(delta)}${start.close !== 0 ? ` · ${signedPercent.format(delta / start.close)}` : ""} · Баров: ${distance}`
+          : start ? "Выбери вторую свечу" : "Выбери первую свечу"}<span className="chart-workspace-basis"> · По закрытиям</span></span>
+        : recent && <><time dateTime={recent.time}>{barDate.format(recent.stamp * 1000)}{intraday && ` · ${barTime.format(recent.stamp * 1000)}`}</time>
+          <span>{[["Откр.", recent.open], ["Макс.", recent.high], ["Мин.", recent.low], ["Закр.", recent.close]]
+            .flatMap(([label, value]) => typeof value === "number" ? [`${label} ${precision.format(value)}`] : []).join(" · ")}
+            {recent.volume != null && ` · Объём ${compact.format(recent.volume)}`}</span></>}
+      {!measurement && studyReadout.length > 0 && <div className="chart-workspace-studies">
+        {studyReadout.map(({ label, value, color }) => <span key={label}>
+          <i className="chart-workspace-study-key" data-color={color} aria-hidden="true"/>
+          {label} {precision.format(value!)}
+        </span>)}
+      </div>}
     </div>
     <div className="chart-workspace-plot">
       <div ref={surface} className="chart-workspace-surface" aria-label={`Интерактивный график ${ticker}`}/>
@@ -232,25 +363,61 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     </div>
     <small className="chart-workspace-note">{bars.length > 0 && `${barDate.format(bars[0].stamp * 1000)} — ${barDate.format(bars.at(-1)!.stamp * 1000)} · свечей: ${bars.length}`}
       {history && history.interval !== interval && " · Резервный интервал"}</small>
-    <div className="chart-workspace-tools">
-      <button type="button" aria-pressed={study} disabled={bars.length < 20} onClick={() => setStudy(value => !value)}>SMA 20</button>
+    <footer className="chart-workspace-tools">
+      <button type="button" aria-pressed={measurement !== null} disabled={bars.length < 2}
+        onClick={() => setMeasurement(current => current ? null : {})}>
+        <Ruler size={17} aria-hidden="true"/> Замер
+      </button>
       <details>
-        <summary>Уровни{levels.length > 0 && ` · ${levels.length}`}</summary>
-        <div className="chart-workspace-levels">
+        <summary><SlidersHorizontal size={17} aria-hidden="true"/> Инструменты</summary>
+        <div className="chart-workspace-panel">
+          <label>График
+            <select value={canShowCandles ? chartType : "line"}
+              onChange={event => setChartType(event.target.value === "line" ? "line" : "candles")}>
+              <option value="candles" disabled={!canShowCandles}>Свечи</option>
+              <option value="line">Линия</option>
+            </select>
+          </label>
+          <label>Объём
+            <input type="checkbox" checked={showVolume && hasVolume} disabled={!hasVolume}
+              onChange={event => setShowVolume(event.target.checked)}/>
+          </label>
+          <label>Логарифмическая шкала
+            <input type="checkbox" checked={logScale && canUseLog} disabled={!canUseLog}
+              onChange={event => setLogScale(event.target.checked)}/>
+          </label>
+          <label>SMA 20 <span className="chart-workspace-study-key" data-color="sma"/>
+            <input type="checkbox" checked={showSma && bars.length >= 20} disabled={bars.length < 20}
+              onChange={event => setShowSma(event.target.checked)}/>
+          </label>
+          <label>EMA 20 <span className="chart-workspace-study-key" data-color="ema"/>
+            <input type="checkbox" checked={showEma && bars.length >= 20} disabled={bars.length < 20}
+              onChange={event => setShowEma(event.target.checked)}/>
+          </label>
+          <label>Осциллятор
+            <select value={bars.length >= (oscillator === "macd" ? 34 : 15) ? oscillator : ""}
+              onChange={event => setOscillator(event.target.value as Oscillator)}>
+              <option value="">Без индикатора</option>
+              <option value="rsi" disabled={bars.length < 15}>RSI 14</option>
+              <option value="macd" disabled={bars.length < 34}>MACD 12/26/9</option>
+            </select>
+          </label>
           <form onSubmit={event => { event.preventDefault(); if (canAdd) { save([...levels, parsed]); setDraft(""); } }}>
-            <input inputMode="decimal" aria-label="Цена уровня" placeholder={recent ? String(recent.close) : "Цена"} value={draft} onChange={event => setDraft(event.target.value)}/>
+            <input inputMode="decimal" aria-label="Цена горизонтального уровня" placeholder="Цена уровня"
+              value={draft} onChange={event => setDraft(event.target.value)}/>
             <button type="submit" disabled={!canAdd}>Добавить</button>
           </form>
-          {levels.map(level => <button key={level} type="button" onClick={() => save(levels.filter(item => item !== level))}
-            aria-label={`Удалить уровень ${precision.format(level)}`}>{precision.format(level)} ×</button>)}
-          <small>{localOnly ? "Уровни доступны до закрытия графика." : "Уровни сохраняются на этом устройстве."}</small>
+          {levels.length > 0 && <div className="chart-workspace-levels">
+            {levels.map(level => <button key={level} type="button" onClick={() => save(levels.filter(item => item !== level))}
+              aria-label={`Удалить уровень ${precision.format(level)}`}>{precision.format(level)} ×</button>)}
+          </div>}
+          {localOnly && <small>Уровни доступны до закрытия графика.</small>}
         </div>
       </details>
-      <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView</a>
-    </div>
-    <footer className="chart-workspace-navigation">
-      <button type="button" onClick={onClose}>‹ К активу</button>
-      <button type="button" onClick={onHome}>На главную</button>
+      <button type="button" className="chart-workspace-reset" aria-label="Сбросить масштаб" title="Сбросить масштаб"
+        disabled={bars.length < 2} onClick={() => { if (plot.current) fitChart(plot.current.chart, bars.length, period); }}>
+        <RotateCcw size={17} aria-hidden="true"/>
+      </button>
     </footer>
   </dialog>;
 }
