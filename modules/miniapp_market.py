@@ -123,6 +123,37 @@ async def quotes(symbols: list[str], period: str = "5d") -> list[dict[str, Any]]
     return results
 
 
+TERMINAL_HISTORY = {"1m": "5d", "5m": "5d", "15m": "5d", "30m": "1mo",
+                    "1h": "1mo", "1d": "1y", "1wk": "5y"}
+
+
+def terminal_history(ticker_raw: str, interval: str) -> dict[str, Any]:
+    ticker = normalize_ticker(ticker_raw)
+    if interval not in TERMINAL_HISTORY:
+        raise ValueError("invalid_interval")
+    period = TERMINAL_HISTORY[interval]
+
+    def load():
+        bars = miniapp_chart.history(ticker, period, "60m" if interval == "1h" else interval)
+        source, resolution = "Yahoo Finance", interval
+
+        def coverage(batch, resolution):
+            return len({bar["session_date"] for bar in batch}) if resolution == interval else 0
+
+        if len(bars) < 20 or coverage(bars, interval) < 2:
+            fallback, _, fallback_source, effective = miniapp_history.fallback(ticker, period, interval, _cached)
+            if fallback and (
+                not bars
+                or (effective == interval and (coverage(fallback, effective), len(fallback))
+                    > (coverage(bars, resolution), len(bars)))
+                or (len(bars) < 2 and len(fallback) >= 2)
+            ):
+                bars, source, resolution = fallback, fallback_source, effective
+        return {"bars": bars[-550:], "interval": resolution, "source": source if bars else None}
+
+    return _cached(f"terminal-history:{ticker}:{interval}", 90, load)
+
+
 def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
     ticker = normalize_ticker(ticker_raw)
     period = normalize_period(period)
