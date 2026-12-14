@@ -984,3 +984,10 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 .chart-workspace-panel form input { flex: 1; min-width: 0; }
 .chart-workspace-levels { display: flex; gap: 6px; flex-wrap: wrap; }
 .chart-workspace-panel small { color: #a9afb8; }
+
+.futures-provider-chart { display: flex; flex-direction: column; gap: 8px; min-height: 0; margin-bottom: 12px; }
+.futures-provider-chart iframe { width: 100%; height: clamp(240px, 44dvh, 500px); border: 0; border-radius: 12px; background: #101114; }
+.futures-provider-chart a { align-self: flex-start; }
+.futures-provider-chart small { color: #a9afb8; }
+.chart-workspace-plot > .futures-provider-chart { position: absolute; inset: 0; margin: 0; }
+.chart-workspace-plot > .futures-provider-chart iframe { flex: 1; height: auto; min-height: 0; }
