@@ -127,11 +127,14 @@ TERMINAL_HISTORY = {"1m": "5d", "5m": "5d", "15m": "5d", "30m": "1mo",
                     "1h": "1mo", "1d": "1y", "1wk": "5y"}
 
 
-def terminal_history(ticker_raw: str, interval: str) -> dict[str, Any]:
+def terminal_history(ticker_raw: str, interval: str, period: str | None = None) -> dict[str, Any]:
     ticker = normalize_ticker(ticker_raw)
     if interval not in TERMINAL_HISTORY:
         raise ValueError("invalid_interval")
-    period = TERMINAL_HISTORY[interval]
+    if period is None:
+        period = TERMINAL_HISTORY[interval]
+    if period != TERMINAL_HISTORY[interval] and miniapp_chart.INTERVALS.get(period) != interval:
+        raise ValueError("invalid_period")
 
     def load():
         bars = miniapp_chart.history(ticker, period, "60m" if interval == "1h" else interval)
@@ -151,7 +154,7 @@ def terminal_history(ticker_raw: str, interval: str) -> dict[str, Any]:
                 bars, source, resolution = fallback, fallback_source, effective
         return {"bars": bars[-550:], "interval": resolution, "source": source if bars else None}
 
-    return _cached(f"terminal-history:{ticker}:{interval}", 90, load)
+    return _cached(f"terminal-history:{ticker}:{interval}:{period}", 90, load)
 
 
 def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
