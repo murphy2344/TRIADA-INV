@@ -966,7 +966,7 @@ async def editorial_rows(start, end, *, pending_only=False):
 async def _edition_day(start, stop, states):
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
-            f"""SELECT news_id, title, source, url, published_at, analysis_json
+            f"""SELECT news_id, title, source, url, published_at, analysis_json, summary
             FROM news_items WHERE {states} AND analysis_json IS NOT NULL
             AND substr(news_id,1,7) <> 'digest:' AND published_at >= ? AND published_at < ?
             ORDER BY published_at DESC, news_id""",

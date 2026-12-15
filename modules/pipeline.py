@@ -9,7 +9,7 @@ from modules import news_sources, ai_analyzer, charting, media, formatter, minia
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
 from modules.group_editions import EDITIONS
-from modules import news_updates, edition_selection
+from modules import news_updates, edition_selection, news_evidence
 from modules.track_record import ROUND_TRIP_COST_BPS, benchmark_for
 
 logger = logging.getLogger(__name__)
@@ -314,7 +314,7 @@ async def _process_story(bot, item, admin_id, digest_only):
         if item.get("rss_image"):
             analysis["_rss_image"] = item["rss_image"]
         analysis["_source_at"] = item.get("published_at") or ""
-        if not _is_relevant(analysis):
+        if not _is_relevant(analysis) or not news_evidence.screen(analysis, item["title"], item.get("summary")):
             await _set_news_state(item.get("id"), "skipped", analysis=analysis, post_type="BREAKING")
             logger.info("Skipped (not relevant): %s", title[:60])
             return False
