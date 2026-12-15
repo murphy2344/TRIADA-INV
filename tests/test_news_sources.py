@@ -68,6 +68,20 @@ class NewsSourceCacheTests(unittest.TestCase):
         news_sources._host_retry_after.pop('cache-test.example', None)
 
     @patch.object(news_sources.requests, 'get')
+    def test_fed_404_uses_monetary_feed_without_mixing_cache_headers(self, get):
+        from unittest.mock import Mock
+        primary = Mock(status_code=404)
+        fallback = Mock(status_code=200, headers={"ETag":"fallback"}, content=(
+            b'<rss version="2.0"><channel><item><title>Policy</title>'
+            b'<link>https://www.federalreserve.gov/test</link></item></channel></rss>'))
+        get.side_effect = [primary, fallback]
+        items = news_sources._fetch_one(self.source, "https://www.federalreserve.gov/feeds/press_all.xml", 2)
+        self.assertEqual(items[0]["title"], "Policy")
+        self.assertTrue(get.call_args.args[0].endswith("/press_monetary.xml"))
+        self.assertNotIn("If-None-Match", get.call_args.kwargs["headers"])
+        self.assertEqual(news_sources._feed_cache_headers[self.source], {})
+
+    @patch.object(news_sources.requests, 'get')
     def test_not_modified_response_reuses_last_successful_items(self, get):
         response = type('Response', (), {'status_code': 304, 'headers': {}})()
         get.return_value = response

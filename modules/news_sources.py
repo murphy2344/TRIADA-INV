@@ -114,6 +114,13 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
         with _state_lock:
             _feed_attempts[source] = _feed_attempts.get(source, 0) + 1
         response = requests.get(feed_url, timeout=(3, RSS_TIMEOUT_SECONDS), headers=headers)
+        monetary_only = (response.status_code == 404 and
+                         feed_url == "https://www.federalreserve.gov/feeds/press_all.xml")
+        if monetary_only:
+            # Official narrower feed. Never send the main feed's validators
+            # or fall back on throttling or access denial.
+            response = requests.get("https://www.federalreserve.gov/feeds/press_monetary.xml",
+                                    timeout=(3, RSS_TIMEOUT_SECONDS), headers={"User-Agent": RSS_USER_AGENT})
         if response.status_code == 304:
             logger.debug("RSS_NOT_MODIFIED source=%s", source)
             with _state_lock:
@@ -162,8 +169,12 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
                 "published_at": _published_at(entry),
                 "source_domain": host,
             })
+        if not items:
+            raise ValueError("No usable articles in RSS response")
+        if monetary_only:
+            logger.info("RSS_LIMITED_COVERAGE source=Federal Reserve scope=monetary")
         with _state_lock:
-            _feed_cache_headers[source] = cache_headers
+            _feed_cache_headers[source] = {} if monetary_only else cache_headers
             _feed_items_cache[source] = [dict(item) for item in items]
             _feed_last_success[source] = time.monotonic()
             _feed_last_status[source] = str(response.status_code)
@@ -368,7 +379,8 @@ def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None
     )
     high_impact_keywords = (
         "fed", "powell", "central bank", "rate decision", "inflation", "cpi",
-        "jobs report", "tariff", "opec", "bank failure",
+        "jobs report", "tariff", "tariffs", "opec", "bank failure", "ecb", "fomc", "boj",
+        "rate cut", "rate hike", "payrolls", "gdp", "фрс", "ецб", "инфляция", "ставку",
     )
     all_news = items if items is not None else fetch_news(limit_per_feed)
     all_news = [item for item in all_news if not is_excluded_russian_market_story(item)]
@@ -377,9 +389,13 @@ def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None
     scored = []
     for item in all_news:
         headline = (str(item.get("title") or "") + " " + str(item.get("summary") or "")).lower()
-        score = 3 if any(word in headline for word in urgent_keywords) else (
-            2 if any(word in headline for word in high_impact_keywords) else 0
+        # "war" in "forward" and "fed" in "staffed" are not urgent signals.
+        terms = set(re.findall(r"[a-zа-яё]+", headline))
+        score = 3 if terms.intersection(urgent_keywords) else (
+            2 if any(word in (headline if " " in word else terms) for word in high_impact_keywords) else 0
         )
+        if not score and terms.intersection({"earnings", "guidance", "eps", "revenue", "прибыль", "выручка"}):
+            score = 1
         observed = _news_timestamp(item.get("published_at"))
         if observed and observed > now:
             observed = None

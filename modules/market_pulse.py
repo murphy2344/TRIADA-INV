@@ -3,6 +3,7 @@ import datetime
 import logging
 import math
 from html import escape
+from modules.market_context import observations
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,7 @@ def _download_quote(ticker: str) -> dict | None:
         data = charting._fetch_yfinance_history(ticker, "5d", "1d")
         if data is None or data.empty or "Close" not in data.columns:
             return None
-        closes = data["Close"].dropna()
+        closes = data["Close"].dropna().sort_index()
         if len(closes) < 1:
             return None
         current = float(closes.iloc[-1])
@@ -25,6 +26,7 @@ def _download_quote(ticker: str) -> dict | None:
         return {
             "value": current, "change_pct": change,
             "previous": previous if previous is not None and math.isfinite(previous) else None,
+            "previous_date": closes.index[-2].date().isoformat() if previous is not None else None,
             "observed_date": closes.index[-1].date().isoformat(),
         }
     except Exception as exc:
@@ -69,6 +71,9 @@ def build_pulse_text(snapshot=None) -> str:
         datetime.timezone(datetime.timedelta(hours=3))
     )
     lines = [_format_quote(row) for row in snapshot["quotes"]]
+    context = observations(snapshot["quotes"])
+    if context:
+        lines.insert(0, context)
     return (f"TRIADA / <b>Пульс рынка</b>\nСбор данных · {now:%d.%m %H:%M} МСК\n\n"
             + "\n\n".join(lines)
             + "\n\n<i>Yahoo Finance · изменение к предыдущему дневному значению. Возможна задержка.</i>")

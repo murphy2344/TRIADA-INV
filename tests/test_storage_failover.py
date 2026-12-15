@@ -191,6 +191,22 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
                 await storage.add_alert(1, "DEF", 3, "above")
             self.assertEqual(len(await storage.get_user_alerts(1)), 1)
 
+    async def test_recommendation_backup_counts_values_and_preserves_every_row(self):
+        async with await psycopg.AsyncConnection.connect(self.dsn) as pg:
+            await pg.execute("""INSERT INTO recommendations(ticker, subject)
+                                SELECT 'ABC', 'Проверка ' || n FROM generate_series(1, 200) AS n""")
+            cur = await pg.execute("SELECT sum(octet_length(row_to_json(t)::text)) FROM recommendations t")
+            object_bytes = (await cur.fetchone())[0]
+            with patch.object(failover, "MAX_BYTES", int(object_bytes) - 1):
+                image = await failover.checkpoint(pg, "recommendations")
+                restored = failover.unpack(failover.pack(image))
+                self.assertEqual(len(restored["rows"]), 200)
+                offset = restored["columns"].index("subject")
+                self.assertEqual({row[offset] for row in restored["rows"]},
+                                 {f"Проверка {n}" for n in range(1, 201)})
+            with patch.object(failover, "MAX_BYTES", 128), self.assertRaises(BackupUnavailable):
+                await failover.checkpoint(pg, "recommendations")
+
     async def test_report_and_analytics_during_outage(self):
         with self.outage():
             self.assertFalse(await storage.is_published("abc"))

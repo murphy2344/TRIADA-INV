@@ -4,6 +4,8 @@ import os
 import re
 import time
 import threading
+import math
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote
 
 import requests
@@ -52,17 +54,68 @@ def _provider_is_cooling_down(provider: str, model: str) -> bool:
         return True
 
 
+def _retry_delay(exc):
+    """Use a provider's explicit delay rather than guessing its quota window."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", {}) or {}
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is not None:
+        try:
+            delay = float(raw)
+        except (ValueError, TypeError):
+            try:
+                delay = parsedate_to_datetime(str(raw)).timestamp() - time.time()
+            except (TypeError, ValueError, OverflowError, OSError):
+                delay = None
+        if delay is not None and math.isfinite(delay) and delay >= 0:
+            return max(1, math.ceil(delay))
+    try:
+        details = response.json()["error"]["details"]
+        for entry in details:
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(entry.get("retryDelay", "")))
+            if match:
+                return max(1, math.ceil(float(match[1])))
+    except (AttributeError, TypeError, KeyError, ValueError, OverflowError):
+        pass
+    # Groq may put "Please try again in 14m2.5s" only in its error text.
+    match = re.search(r"try again in\s+((?:\d+(?:\.\d+)?(?:ms|[hms]))+)(?!\w)", str(exc), re.I)
+    if match:
+        units = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+        delay = sum(float(n) * units[u] for n, u in re.findall(
+            r"(\d+(?:\.\d+)?)(ms|[hms])", match[1].lower()))
+        if math.isfinite(delay):
+            return max(1, math.ceil(delay))
+    return None
+
+
+def _providers():
+    return tuple(dict.fromkeys((provider, model) for provider, model, key in (
+        ("Groq", PRIMARY_GROQ_MODEL, GROQ_API_KEY),
+        ("Gemini", PRIMARY_GEMINI_MODEL, GEMINI_API_KEY),
+        ("Gemini", SECONDARY_GEMINI_MODEL, GEMINI_API_KEY),
+        ("Groq", SECONDARY_GROQ_MODEL, GROQ_API_KEY),
+    ) if model and key))
+
+
+def pause_seconds():
+    """Time until any configured model may be tried again."""
+    now = time.monotonic()
+    with _PROVIDER_COOLDOWN_LOCK:
+        remaining = [_PROVIDER_COOLDOWNS.get(pair, 0) - now for pair in _providers()]
+    return max(0, math.ceil(min(remaining, default=0)))
+
+
 def _set_provider_cooldown(provider: str, model: str, exc: Exception, code: str) -> None:
     message = str(exc).lower()
     if code == "429" or "429" in message or "rate limit" in message or "quota" in message:
         # Daily token quota errors should not be retried every news cycle.
-        seconds = 22 * 60 * 60 if ("tokens per day" in message or "tpd" in message) else 30 * 60
+        seconds = _retry_delay(exc) or (22 * 3600 if ("tokens per day" in message or "tpd" in message) else 1800)
     elif code in {"500", "502", "503", "504"} or any(
         marker in message for marker in ("500", "502", "503", "504", "service unavailable", "bad gateway")
     ):
         # Provider-side server errors are transient; avoid paying the same
         # latency on every two-minute news poll while fallback providers run.
-        seconds = 3 * 60
+        seconds = _retry_delay(exc) or 180
     elif code == "TIMEOUT" or "timeout" in message or "timed out" in message:
         # Avoid waiting through the full request timeout on every news cycle
         # when a provider is temporarily slow. The fallback chain still runs
@@ -72,7 +125,7 @@ def _set_provider_cooldown(provider: str, model: str, exc: Exception, code: str)
         return
     key = (provider, model)
     with _PROVIDER_COOLDOWN_LOCK:
-        _PROVIDER_COOLDOWNS[key] = time.monotonic() + seconds
+        _PROVIDER_COOLDOWNS[key] = max(_PROVIDER_COOLDOWNS.get(key, 0), time.monotonic() + seconds)
     logger.warning(
         "AI_PROVIDER_COOLDOWN provider=%s model=%s seconds=%d error_code=%s",
         provider, model, seconds, code,
@@ -297,7 +350,7 @@ def _analyze_gemini(prompt: str, category: str, model: str | None = None) -> dic
         _set_provider_cooldown("Gemini", model, exc, code)
         _usage_log("Gemini", model, started, usage, "error", 1, code)
         logger.warning("AI_FAILOVER provider=Gemini model=%s error_code=%s detail=%s",
-                       model, code, str(exc)[:250])
+                       model, code, type(exc).__name__)
         return None
 
 
@@ -361,8 +414,16 @@ def _analyze_groq(prompt: str, category: str, model: str, attempt: int) -> dict 
         _set_provider_cooldown("Groq", model, exc, code)
         _usage_log("Groq", model, started, usage, "error", attempt, code)
         logger.warning("AI_FAILOVER provider=Groq model=%s error_code=%s detail=%s",
-                       model, code, str(exc)[:250])
+                       model, code, type(exc).__name__)
         return None
+
+
+def routine_roundup(title):
+    """Exclude recurring index pages and raw transcripts, not earnings releases."""
+    return bool(re.search(
+        r"^(?:politics and the markets|wall street breakfast)\s+\d[\d/.-]*$"
+        r"|\b(?:earnings|m&a|conference) call transcript$",
+        str(title or "").strip(), re.I))
 
 
 def _obviously_nonfinancial(text: str) -> bool:
@@ -388,12 +449,18 @@ def _obviously_nonfinancial(text: str) -> bool:
     )
 
 
-def analyze(raw_text: str, category: str = "BREAKING") -> dict | None:
+class AnalysisDeferred(Exception):
+    """No provider was attempted. Leave the durable queue entry unchanged."""
+
+
+def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict | None:
     if _obviously_nonfinancial(raw_text):
         logger.info("AI_PREFILTER skipped obvious non-financial item category=%s", category)
         return {"relevant": False, "post_type": "skip"}
 
     if not GEMINI_API_KEY and not GROQ_API_KEY:
+        if queued:
+            raise AnalysisDeferred
         logger.error("Neither GEMINI_API_KEY nor GROQ_API_KEY is set")
         return None
 
@@ -405,16 +472,8 @@ def analyze(raw_text: str, category: str = "BREAKING") -> dict | None:
 
     # Bounded cross-provider chain: Groq 120B -> Gemini Flash -> Gemini Lite
     # -> Groq 20B. No nested SDK retries; cooldowns skip unhealthy models.
-    attempts = (
-        ("Groq", PRIMARY_GROQ_MODEL),
-        ("Gemini", PRIMARY_GEMINI_MODEL),
-        ("Gemini", SECONDARY_GEMINI_MODEL),
-        ("Groq", SECONDARY_GROQ_MODEL),
-    )
     attempted = 0
-    for provider, model in attempts:
-        if not model or (provider == "Groq" and not GROQ_API_KEY) or (provider == "Gemini" and not GEMINI_API_KEY):
-            continue
+    for provider, model in _providers():
         if _provider_is_cooling_down(provider, model):
             logger.info("AI_PROVIDER_SKIPPED provider=%s model=%s reason=cooldown", provider, model)
             continue
@@ -426,7 +485,10 @@ def analyze(raw_text: str, category: str = "BREAKING") -> dict | None:
         if result is not None:
             return result
 
-    logger.error("AI_EXHAUSTED category=%s providers_attempted=%s", category, attempted)
+    if queued and not attempted:
+        raise AnalysisDeferred
+    if attempted:
+        logger.error("AI_EXHAUSTED category=%s providers_attempted=%s", category, attempted)
     return None
 
 
@@ -461,6 +523,8 @@ def analyze_batch(news_items: list, category: str = "HOURLY") -> list:
     results = []
     seen: list[tuple[str, set[str]]] = []
     for item in news_items:
+        if pause_seconds():
+            break
         title = str(item.get("title") or "")
         if _is_local_duplicate(title, seen):
             logger.info("AI_PREFILTER skipped duplicate title=%s", title[:100])
