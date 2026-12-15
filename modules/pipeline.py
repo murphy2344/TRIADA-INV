@@ -1057,8 +1057,17 @@ async def _get_fear_greed() -> str:
                 timeout=aiohttp.ClientTimeout(total=8)
             ) as r:
                 data = await r.json()
-                val = data["data"][0]["value"]
-                cls = data["data"][0]["value_classification"]
-                return f"📊 Индекс страха и жадности: <b>{val} ({cls})</b>"
+                row = data["data"][0]
+                value = int(row["value"])
+                if not 0 <= value <= 100:
+                    return ""
+                labels = {
+                    "Extreme Fear": "Крайний страх", "Fear": "Страх",
+                    "Neutral": "Нейтрально", "Greed": "Жадность",
+                    "Extreme Greed": "Крайняя жадность",
+                }
+                label = labels.get(row.get("value_classification"), "Состояние не уточнено")
+                observed = datetime.fromtimestamp(int(row["timestamp"]), timezone.utc)
+                return f"{value}/100 · {label} · Alternative.me · {observed:%d.%m.%Y %H:%M} UTC"
     except Exception:
         return ""
