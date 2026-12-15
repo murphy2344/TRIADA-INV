@@ -6,6 +6,7 @@ from telegram import Bot
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from config.config import CHANNEL_ID, GROUP_CHAT_ID
+from modules import editorial
 
 
 def _default_chat_id() -> str:
@@ -181,11 +182,11 @@ async def send_photo_text_detailed(
                                      pool_timeout=10, **kwargs)
         else:
             await bot.send_message(chat_id=cid, text=caption, parse_mode=ParseMode.HTML,
-                                   reply_markup=reply_markup, **kwargs)
+                                   reply_markup=reply_markup, disable_web_page_preview=True, **kwargs)
 
         if split_caption:
             await bot.send_message(
-                chat_id=cid, text=caption, parse_mode=ParseMode.HTML, **kwargs,
+                chat_id=cid, text=caption, parse_mode=ParseMode.HTML, disable_web_page_preview=True, **kwargs,
             )
 
     try:
@@ -208,7 +209,7 @@ async def send_photo_text_detailed(
                 return False, f"forum topic unavailable: {error_text}"
 
         # No dangling media reference if Telegram rejected the attachment.
-        caption = re.sub(r"\n\n<i>(?:На графике показана|Иллюстрация из ленты|График к новости|Фото к новости)[^<]*</i>", "", caption)
+        caption = re.sub(r"\n{1,2}<i>(?:На графике показана|Иллюстрация из ленты|График к новости|Фото к новости)[^<]*</i>", "", caption)
         # If only the photo fails, preserve the actual news as text in the same topic.
         try:
             await bot.send_message(
@@ -231,12 +232,15 @@ async def send_photo_text_detailed(
 async def send_two_messages(
     bot: Bot, media, caption1: str, text2: str, chat_id: str = None,
     message_thread_id: int | None = None, topic_key: str | None = None,
+    *, compact: bool = False,
 ) -> bool:
     # Keep whole stories, entities and links together. Morning data may need
     # a separate message. Count UTF-16 units conservatively after HTML parsing.
     chunks = []
     for block in text2.split("\n\n"):
-        if chunks and len(_plain_text(chunks[-1] + "\n\n" + block).encode("utf-16-le")) <= 8192:
+        candidate = chunks[-1] + "\n\n" + block if chunks else block
+        display = editorial.compact_digest(candidate) if compact else candidate
+        if chunks and len(_plain_text(display).encode("utf-16-le")) <= 8192:
             chunks[-1] += "\n\n" + block
         else:
             chunks.append(block)
@@ -248,6 +252,8 @@ async def send_two_messages(
     if media and "fallback" not in detail:
         visual = "chart" if "График к новости" in caption1 else "photo" if "Фото к новости" in caption1 else "cover"
     for chunk in chunks:
+        if compact:
+            chunk = editorial.compact_digest(chunk)
         if chunk and not await send_text(bot, chunk, chat_id, message_thread_id, topic_key):
             return False
     logger.info("EDITORIAL_SENT kind=digest media=%s chunks=%d", visual, len(chunks))
