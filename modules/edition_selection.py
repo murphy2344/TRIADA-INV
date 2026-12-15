@@ -3,7 +3,7 @@ import json
 import re
 from datetime import datetime, timedelta
 
-from modules import storage
+from modules import storage, news_evidence
 from modules.editorial import source_link
 
 LEVEL = {"critical": 4, "high": 3, "medium": 2, "low": 1}
@@ -35,12 +35,14 @@ async def select(kind, now):
     hourly = kind == "HOURLY"
     recap = kind in ("WEEKLY", "MONTHLY")
     candidates = []
-    async for uid, raw, source, url, stamp, payload in storage.editorial_rows(start, end, pending_only=hourly):
+    async for uid, raw, source, url, stamp, payload, excerpt in storage.editorial_rows(start, end, pending_only=hourly):
         try:
             a = json.loads(payload)
         except (ValueError, TypeError):
             continue
         if not isinstance(a, dict) or a.get("relevant") is False or not eligible(stamp, start, end):
+            continue
+        if not news_evidence.screen(a, raw, excerpt):
             continue
         title = a.get("headline_ru") or a.get("title")
         if not isinstance(title, str) or not re.search("[а-яА-ЯёЁ]{3}", title):
