@@ -70,27 +70,48 @@ async def _get_media(
     rss_image: str | None = None,
     post_category: str = "market",
 ) -> bytes | str | None:
-    from modules import editorial
+    from modules import news_visual
 
+    analysis.pop("_editorial_media_note", None)
+    analysis.pop("_visual", None)
     ticker = analysis.get("ticker")
-    # Use one observed daily series for an attributed, lightweight chart.
-    # No guessed prices or expensive matplotlib in the publication path.
     if analysis.get("needs_chart") and ticker:
         try:
-            data = await asyncio.to_thread(charting.get_sparkline_data, ticker, "5d", interval="1d")
-            image = await asyncio.to_thread(editorial.render_chart, data, charting.resolve_ticker(ticker))
+            image = await asyncio.wait_for(asyncio.to_thread(news_visual.chart, ticker), timeout=7)
             if image:
-                analysis["_editorial_media_note"] = "График: исторические закрытия, не прогноз."
+                analysis["_visual"] = "chart"
+                analysis["_editorial_media_note"] = "На графике показана динамика за период. Влияние события отдельно не измерялось."
                 return image
         except Exception as exc:
-            logger.warning("Editorial chart unavailable for %s: %s", ticker, type(exc).__name__)
+            logger.warning("Editorial chart unavailable: %s", type(exc).__name__)
 
-    # Do not use unrelated search-engine photos as evidence of the event.
-    # Existing article-supplied image path remains; rights review is separate.
-    if isinstance(rss_image, str) and rss_image.startswith("https://"):
-        analysis["_editorial_media_note"] = "Иллюстрация из RSS источника; не подтверждение события."
-        return rss_image
+    url = rss_image or analysis.get("_rss_image")
+    if isinstance(url, str) and url.startswith("https://"):
+        try:
+            image = await asyncio.wait_for(telegram_sender._download_remote_image(url), timeout=5)
+            analysis["_visual"] = "photo"
+            analysis["_editorial_media_note"] = "Иллюстрация из ленты источника."
+            return image
+        except Exception as exc:
+            logger.info("Editorial photo unavailable: %s", type(exc).__name__)
     return None
+
+
+async def _edition_media(kind, now, analyses, header):
+    if not analyses:
+        return None, header
+    lead = analyses[0].copy()
+    # Long recaps represent many dates. Don't imply today's quote is the
+    # move caused by a story weeks ago.
+    if kind in ("HOURLY", "MORNING", "EVENING"):
+        image = await _get_media(lead)
+        if image:
+            if lead.get("_visual") == "chart":
+                note = "График к новости 01 · динамика за период"
+            else:
+                note = "Фото к новости 01 · " + html.escape(str(lead.get("_source") or "источник")[:90])
+            return image, header + f"\n\n<i>{note}</i>"
+    return await _edition_cover(kind, now, analyses), header
 
 
 async def _archive_news_items(items: list[dict]) -> bool:
@@ -265,6 +286,8 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
         analysis["_corroborating_sources"] = item.get("corroborating_sources") or []
         analysis["_url"] = item.get("url", "")
         analysis["_raw_title"] = title
+        if item.get("rss_image"):
+            analysis["_rss_image"] = item["rss_image"]
         analysis["_source_at"] = item.get("published_at") or ""
         if not _is_relevant(analysis):
             await _set_news_state(item.get("id"), "skipped", analysis=analysis, post_type="BREAKING")
@@ -314,8 +337,10 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
         if not ok:
             await fail("Telegram отправка", send_detail)
             return False
-        if send_detail:
-            logger.warning("BREAKING published with fallback: %s", send_detail)
+        if send_detail and "fallback" in send_detail:
+            analysis.pop("_editorial_media_note", None)
+            analysis.pop("_visual", None)
+        logger.info("EDITORIAL_SENT kind=BREAKING media=%s", analysis.get("_visual", "text"))
 
         delivered = datetime.now(timezone.utc)
         await storage.mark_published(item["id"], item["title"], source, url, "BREAKING")
@@ -399,7 +424,8 @@ async def _run_edition(bot, kind, admin_id=None):
         collected = await asyncio.to_thread(news_sources.fetch_news, 3)
         await _archive_news_items(collected)
         pending = await storage.get_pending_news(limit=100)
-        fresh = [item for item in pending if not item.get("analysis")
+        images = {item["id"]: item["rss_image"] for item in collected if item.get("rss_image")}
+        fresh = [dict(item, rss_image=images.get(item["id"])) for item in pending if not item.get("analysis")
                  and edition_selection.eligible(item.get("published_at"), start, end)]
         if fresh:
             batch = await asyncio.to_thread(ai_analyzer.analyze_batch, fresh[:4], kind)
@@ -449,7 +475,7 @@ async def _run_edition(bot, kind, admin_id=None):
         period = f"{start:%d.%m %H:%M} – {end:%d.%m %H:%M} МСК"
         body = f"<i>Подборка из архива · {period}</i>\n\n{body}" if analyses else ""
     body = "\n\n".join(filter(None, (body, extra)))
-    photo = await _edition_cover(kind, now, analyses) if analyses else None
+    photo, header = await _edition_media(kind, now, analyses, header)
     if not await telegram_sender.send_two_messages(
             bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)):
         if admin_id:

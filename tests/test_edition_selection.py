@@ -1,4 +1,5 @@
 import tempfile
+from datetime import timezone
 import unittest
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
@@ -47,7 +48,7 @@ class EditionTests(unittest.IsolatedAsyncioTestCase):
             await pipeline.run_breaking(None)
             self.assertEqual(post.await_args.args[1]["rss_image"], "https://example.org/p.png")
         with patch.object(pipeline.charting, "get_sparkline_data", return_value={
-                "ticker": "BTC-USD", "values": [50, 51], "observed_at": "2026-12-14"}):
+                "ticker": "BTC-USD", "values": [50, 51], "observed_at": datetime.now(timezone.utc).date().isoformat()}):
             self.assertTrue((await pipeline._get_media(dict(ticker="BTC", needs_chart=True))).startswith(b"\xff\xd8"))
             self.assertIsNone(await pipeline._get_media(dict(ticker="AAPL", needs_chart=True)))
 

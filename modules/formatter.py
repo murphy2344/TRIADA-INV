@@ -79,7 +79,7 @@ def breaking_keyboard(analysis: dict, source_url: str | None, asset_url: str = "
         rows.append([InlineKeyboardButton(f"Открыть {ticker}", url=asset_url)])
     elif ticker:
         rows.append([InlineKeyboardButton("График", callback_data=f"chart_{ticker}")])
-    if source_url:
+    if source_url and editorial.source_link("Источник", source_url).startswith("<a "):
         rows.append([InlineKeyboardButton("Источник", url=source_url)])
     rows.append([InlineKeyboardButton("Track Record", callback_data="status")])
     return InlineKeyboardMarkup(rows) if rows else None
