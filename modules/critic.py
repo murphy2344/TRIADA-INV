@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 import requests
 from groq import Groq
+from modules import ai_analyzer
 from config.config import (
     GEMINI_API_KEY,
     GEMINI_FALLBACK_MODEL,
@@ -115,6 +116,8 @@ def review(summary: str, recommendation: str, recommendation_text: str) -> dict 
 
     if GEMINI_API_KEY:
         for model in dict.fromkeys([GEMINI_MODEL]):
+            if ai_analyzer._provider_is_cooling_down("Gemini", model):
+                continue
             try:
                 result = _review_with_gemini(prompt, model)
                 logger.info(
@@ -123,7 +126,9 @@ def review(summary: str, recommendation: str, recommendation_text: str) -> dict 
                 )
                 return result
             except Exception as exc:
-                logger.warning("Critic Gemini error (%s): %s", model, exc)
+                code = ai_analyzer._http_error_code(exc)
+                ai_analyzer._set_provider_cooldown("Gemini", model, exc, code)
+                logger.warning("Critic Gemini error (%s): %s", model, code)
 
     if not GROQ_API_KEY:
         return None
@@ -135,6 +140,8 @@ def review(summary: str, recommendation: str, recommendation_text: str) -> dict 
         if model and model.strip()
     ))
     for model in groq_models:
+        if ai_analyzer._provider_is_cooling_down("Groq", model):
+            continue
         try:
             client = Groq(api_key=GROQ_API_KEY, max_retries=0, timeout=12)
             response = client.chat.completions.create(
@@ -166,5 +173,7 @@ def review(summary: str, recommendation: str, recommendation_text: str) -> dict 
             )
             return result
         except Exception as exc:
-            logger.warning("Critic Groq error (%s): %s", model, exc)
+            code = ai_analyzer._http_error_code(exc)
+            ai_analyzer._set_provider_cooldown("Groq", model, exc, code)
+            logger.warning("Critic Groq error (%s): %s", model, code)
     return None

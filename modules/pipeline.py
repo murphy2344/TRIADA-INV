@@ -2,7 +2,7 @@ import asyncio
 import html
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytz
 
 from modules import news_sources, ai_analyzer, charting, media, formatter, miniapp_menu
@@ -239,7 +239,23 @@ async def _track_recommendation(analysis: dict):
     )
 
 
-async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
+_active_stories = set()
+
+
+async def _publish_breaking_item(bot, item: dict, admin_id: str = None, *, digest_only=False) -> bool:
+    # Scheduler callbacks share one loop. Avoid billing the hourly and live
+    # paths twice when they select the same story at the hour boundary.
+    uid = item["id"]
+    if uid in _active_stories:
+        return False
+    _active_stories.add(uid)
+    try:
+        return await _process_story(bot, item, admin_id, digest_only)
+    finally:
+        _active_stories.discard(uid)
+
+
+async def _process_story(bot, item, admin_id, digest_only):
     title = str(item.get("title") or "")[:180]
 
     async def fail(stage: str, exc) -> bool:
@@ -276,7 +292,16 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
                 "Похожие заголовки не являются самостоятельным подтверждением."
             )
         if not analysis:
-            analysis = await asyncio.to_thread(ai_analyzer.analyze, text, "BREAKING")
+            if ai_analyzer.pause_seconds():
+                return False
+            if ai_analyzer.routine_roundup(item["title"]):
+                await _set_news_state(item["id"], "skipped")
+                return False
+            category = "HOURLY" if digest_only else "BREAKING"
+            try:
+                analysis = await asyncio.to_thread(ai_analyzer.analyze, text, category, queued=True)
+            except ai_analyzer.AnalysisDeferred:
+                return False
         if analysis is None:
             await _set_news_state(item.get("id"), "failed")
             return False
@@ -294,10 +319,12 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
             logger.info("Skipped (not relevant): %s", title[:60])
             return False
 
-        if (analysis.get("impact_level") not in ("high", "critical")
+        if (digest_only or analysis.get("impact_level") not in ("high", "critical")
                 or analysis.get("source_reliability") == "rumor"):
             analysis["post_type"] = "market_move"
-            await _set_news_state(item.get("id"), "analyzed", analysis, "market_move")
+            saved = await _set_news_state(item.get("id"), "analyzed", analysis, "market_move")
+            if saved and digest_only:
+                logger.info("NEWS_DIGEST_READY impact=%s", analysis.get("impact_level"))
             return False
 
         await _set_news_state(item.get("id"), "ready_to_publish", analysis=analysis, post_type="BREAKING")
@@ -372,7 +399,12 @@ async def run_breaking(bot, admin_id: str = None):
     for item in pending:
         if item.get("id") in images:
             item["rss_image"] = images[item["id"]]
+    pause = ai_analyzer.pause_seconds()
+    if pause:
+        logger.info("NEWS_AI_PAUSED retry_in_s=%d pending=%d", pause, len(pending))
+        pending = [row for row in pending if row.get("analysis")]
     live = news_sources.fresh_breaking_candidates(pending)
+    live_ids = {row["id"] for row in live}
     news_list = await asyncio.to_thread(news_sources.fetch_breaking_news, 8, live)
     logger.info("NEWS_QUEUE pending=%d fresh=%d outside_urgent_window=%d fetched=%d",
                 len(pending), len(live), len(pending) - len(live), len(collected))
@@ -397,6 +429,15 @@ async def run_breaking(bot, admin_id: str = None):
     for item in unique_items:
         if await _publish_breaking_item(bot, item, admin_id):
             posted += 1
+    # Spend at most one unused slot on older items, without ever promoting
+    # them to an urgent alert or restarting the Track Record clock.
+    if len(unique_items) < 2 and not ai_analyzer.pause_seconds():
+        now = datetime.now(timezone.utc)
+        late = [item for item in pending if edition_selection.eligible(
+            item.get("published_at"), now - timedelta(hours=12), now - timedelta(minutes=30))
+            and item["id"] not in live_ids]
+        for item in news_sources.fetch_breaking_news(1, late) if late else ():
+            await _publish_breaking_item(bot, item, admin_id, digest_only=True)
     return posted
 
 
@@ -427,9 +468,10 @@ async def _run_edition(bot, kind, admin_id=None):
         images = {item["id"]: item["rss_image"] for item in collected if item.get("rss_image")}
         fresh = [dict(item, rss_image=images.get(item["id"])) for item in pending if not item.get("analysis")
                  and edition_selection.eligible(item.get("published_at"), start, end)]
-        if fresh:
-            batch = await asyncio.to_thread(ai_analyzer.analyze_batch, fresh[:4], kind)
-            await _persist_analysis_results(batch)
+        for item in news_sources.fetch_breaking_news(4, fresh) if fresh else ():
+            if ai_analyzer.pause_seconds():
+                break
+            await _publish_breaking_item(bot, item, admin_id, digest_only=True)
     analyses = await edition_selection.select(kind, now)
     if kind == "HOURLY":
         fresh = []

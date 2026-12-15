@@ -17,6 +17,7 @@ from html import escape
 from typing import Any
 
 from modules import charting
+from modules.market_context import observations
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ async def _fetch_ticker_data(symbol: str) -> dict[str, Any] | None:
         if hist is None or hist.empty or "Close" not in hist:
             return None
 
-        closes = hist["Close"].dropna()
+        closes = hist["Close"].dropna().sort_index()
         if len(closes) < 2:
             return None
         current_price = float(closes.iloc[-1])
@@ -41,6 +42,7 @@ async def _fetch_ticker_data(symbol: str) -> dict[str, Any] | None:
         change = current_price - prev_close
         change_pct = (change / prev_close) * 100
         return {
+            "previous_date": closes.index[-2].date().isoformat(),
             "symbol": symbol, "date": closes.index[-1].date().isoformat(),
             "price": current_price,
             "change": change,
@@ -130,5 +132,12 @@ def format_market_snapshot(data: dict[str, Any]) -> str:
             blocks.append(f"<b>{title}</b>\n" + "\n".join(lines))
     if not blocks:
         return ""
+    context = observations(
+        dict(ticker=row.get("symbol"), observed_date=row.get("date"),
+             previous_date=row.get("previous_date"), change_pct=row.get("change_pct"))
+        for key in ("indices", "volatility") for row in data.get(key, {}).values() if row
+    )
+    if context:
+        blocks.insert(0, context)
     return ("TRIADA / <b>Мировые рынки</b>\n\n" + "\n\n".join(blocks)
             + "\n\n<i>Yahoo Finance · к предыдущему дневному значению. Возможна задержка.</i>")

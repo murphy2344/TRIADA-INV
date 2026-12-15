@@ -77,7 +77,7 @@ def key(table):
 
 
 def pack(image):
-    raw = json.dumps(image, separators=(",", ":"), allow_nan=False).encode()
+    raw = json.dumps(image, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode()
     if len(raw) > MAX_BYTES:
         raise BackupLimit("Checkpoint exceeds uncompressed size budget")
     encoded = base64.b64encode(zlib.compress(raw)).decode()
@@ -134,7 +134,12 @@ async def checkpoint(pg, table):
         # the same recent working set that can reappear in active news feeds.
         predicate = " WHERE published_at >= CURRENT_TIMESTAMP - INTERVAL '4 days'"
     # Bound rows and bytes before pulling large JSON/text fields across the network.
-    cur = await pg.execute(f"SELECT count(*), coalesce(sum(octet_length(row_to_json(t)::text)),0) FROM "
+    # Checkpoints store column names once. Counting every key on every row
+    # incorrectly disables the recommendations backup well before its limit.
+    # pack() still enforces the exact uncompressed and wire budgets.
+    row_json = ("array_to_json(ARRAY(SELECT value FROM json_each(row_to_json(t))))"
+                if table == "recommendations" else "row_to_json(t)")
+    cur = await pg.execute(f"SELECT count(*), coalesce(sum(octet_length({row_json}::text)),0) FROM "
                            f"(SELECT * FROM {table}{predicate} LIMIT %s) t", (MAX_ROWS + 1,))
     count, size = await cur.fetchone()
     if count > MAX_ROWS or size > MAX_BYTES:

@@ -368,7 +368,8 @@ def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None
     )
     high_impact_keywords = (
         "fed", "powell", "central bank", "rate decision", "inflation", "cpi",
-        "jobs report", "tariff", "opec", "bank failure",
+        "jobs report", "tariff", "tariffs", "opec", "bank failure", "ecb", "fomc", "boj",
+        "rate cut", "rate hike", "payrolls", "gdp", "фрс", "ецб", "инфляция", "ставку",
     )
     all_news = items if items is not None else fetch_news(limit_per_feed)
     all_news = [item for item in all_news if not is_excluded_russian_market_story(item)]
@@ -377,9 +378,13 @@ def fetch_breaking_news(limit_per_feed: int = 2, items: list[dict] | None = None
     scored = []
     for item in all_news:
         headline = (str(item.get("title") or "") + " " + str(item.get("summary") or "")).lower()
-        score = 3 if any(word in headline for word in urgent_keywords) else (
-            2 if any(word in headline for word in high_impact_keywords) else 0
+        # "war" in "forward" and "fed" in "staffed" are not urgent signals.
+        terms = set(re.findall(r"[a-zа-яё]+", headline))
+        score = 3 if terms.intersection(urgent_keywords) else (
+            2 if any(word in (headline if " " in word else terms) for word in high_impact_keywords) else 0
         )
+        if not score and terms.intersection({"earnings", "guidance", "eps", "revenue", "прибыль", "выручка"}):
+            score = 1
         observed = _news_timestamp(item.get("published_at"))
         if observed and observed > now:
             observed = None
