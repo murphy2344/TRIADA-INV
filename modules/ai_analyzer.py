@@ -92,6 +92,15 @@ If the input includes a list of corroborating publishers, treat it as a discover
 signal only: syndicated copies may not be independent confirmation. Do not raise
 confidence or mark a claim confirmed solely because multiple headlines look alike.
 Separate verified facts, reported claims, and your own market-impact hypotheses.
+Attribute reported claims to the actual speaker or publication. Do not write a claim
+as an independently verified fact if you have only a headline or excerpt.
+In market_impact_ru explain the transmission mechanism, distinguish direct exposure
+from indirect exposure and state when the relationship is uncertain. In scenario_ru
+use conditional language, give a base and alternative outcome and identify an observable
+condition that would invalidate the thesis. Never claim that a price has reacted unless
+the input includes dated market data. If evidence is insufficient, say so plainly.
+Do not treat confidence as calibrated probability or publish invented price targets.
+Keep the public headline and summary factual and concise, without emojis or hype.
 
 CATEGORIES: macro, earnings, geopolitics, corporate, central_bank, commodity, regulatory, bonds.
 IMPACT: qualitative triage based on documented materiality, breadth of direct exposure,
@@ -453,5 +462,6 @@ def analyze_batch(news_items: list, category: str = "HOURLY") -> list:
             analysis["_source_count"] = int(item.get("source_count") or 1)
             analysis["_url"] = item.get("url", "")
             analysis["_raw_title"] = title
+            analysis["_source_at"] = item.get("published_at") or ""
             results.append(analysis)
     return results
