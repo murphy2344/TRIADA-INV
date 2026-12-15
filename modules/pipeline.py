@@ -60,27 +60,27 @@ async def _get_media(
     rss_image: str | None = None,
     post_category: str = "market",
 ) -> bytes | str | None:
-    needs_chart = analysis.get("needs_chart", False)
+    from modules import editorial
+
     ticker = analysis.get("ticker")
+    # Use one observed daily series for an attributed, lightweight chart.
+    # No guessed prices or expensive matplotlib in the publication path.
+    if analysis.get("needs_chart") and ticker:
+        try:
+            data = await asyncio.to_thread(charting.get_sparkline_data, ticker, "5d", interval="1d")
+            image = await asyncio.to_thread(editorial.render_chart, data, ticker)
+            if image:
+                analysis["_editorial_media_note"] = "График: исторические закрытия, не прогноз."
+                return image
+        except Exception as exc:
+            logger.warning("Editorial chart unavailable for %s: %s", ticker, type(exc).__name__)
 
-    if needs_chart and ticker:
-        # Синхронный вызов в отдельном потоке — не блокирует event loop
-        chart = await asyncio.to_thread(charting.build_chart, ticker)
-        if chart:
-            logger.info(f"Media: chart for {ticker}")
-            return chart
-        logger.warning(f"Chart failed for {ticker}, falling back to photo")
-
-    subject    = analysis.get("subject", "financial markets")
-    subject_en = analysis.get("subject_en", "")
-    photo = await media.get_photo(
-        subject=subject,
-        subject_en=subject_en,
-        rss_image=rss_image,
-        post_category=post_category,
-        ticker=ticker,
-    )
-    return photo
+    # Do not use unrelated search-engine photos as evidence of the event.
+    # Existing article-supplied image path remains; rights review is separate.
+    if isinstance(rss_image, str) and rss_image.startswith("https://"):
+        analysis["_editorial_media_note"] = "Иллюстрация из RSS источника; не подтверждение события."
+        return rss_image
+    return None
 
 
 async def _archive_news_items(items: list[dict]) -> bool:
@@ -255,6 +255,7 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
         analysis["_corroborating_sources"] = item.get("corroborating_sources") or []
         analysis["_url"] = item.get("url", "")
         analysis["_raw_title"] = title
+        analysis["_source_at"] = item.get("published_at") or ""
         if not _is_relevant(analysis):
             await _set_news_state(item.get("id"), "skipped", analysis=analysis, post_type="BREAKING")
             logger.info("Skipped (not relevant): %s", title[:60])
@@ -281,22 +282,13 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
         media_obj = await _get_media(
             analysis, rss_image=item.get("rss_image"), post_category="urgent"
         )
-        if media_obj is None:
-            media_obj = "assets/stubs/breaking.jpg"
-
-        chip_data = None
         ticker = analysis.get("ticker")
-        if ticker:
-            try:
-                chip_data = await asyncio.to_thread(charting.get_sparkline_data, ticker, "1d")
-            except Exception as exc:
-                logger.warning("Chip data fetch failed for %s: %s", ticker, exc)
 
         source = item.get("source") or ""
         if len(corroborating) > 1:
             source += f" + ещё {len(corroborating) - 1} источн."
         url = item.get("url") or ""
-        caption = formatter.fmt_breaking(analysis, source, url, chip_data)
+        caption = formatter.fmt_breaking(analysis, source, url)
         asset_url = miniapp_menu.asset_link(getattr(bot, "username", ""), ticker)
         ok, send_detail = await telegram_sender.send_photo_text_detailed(
             bot, media_obj, caption,
