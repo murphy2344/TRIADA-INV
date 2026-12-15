@@ -9,7 +9,7 @@ from modules import news_sources, ai_analyzer, charting, media, formatter, minia
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
 from modules.group_editions import EDITIONS
-from modules import news_updates, edition_selection, news_evidence
+from modules import news_updates, edition_selection, news_evidence, editorial
 from modules.track_record import ROUND_TRIP_COST_BPS, benchmark_for
 
 logger = logging.getLogger(__name__)
@@ -197,10 +197,11 @@ async def _archive_digest(kind, now, body, analyses=(), *, details=None):
 
 
 async def _publish_group_edition(bot, kind, text, destination, *, media=None, analyses=(), details=None):
+    display = editorial.compact_report(text)
     if media is None:
-        sent = await telegram_sender.send_text(bot, text, **destination)
+        sent = await telegram_sender.send_text(bot, display, **destination)
     else:
-        sent = await telegram_sender.send_photo_text(bot, media, text, **destination)
+        sent = await telegram_sender.send_photo_text(bot, media, display, **destination)
     if sent:
         await _archive_digest(kind, datetime.now(MSK), text, analyses, details=details)
     return sent
@@ -519,7 +520,7 @@ async def _run_edition(bot, kind, admin_id=None):
     body = "\n\n".join(filter(None, (body, extra)))
     photo, header = await _edition_media(kind, now, analyses, header)
     if not await telegram_sender.send_two_messages(
-            bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)):
+            bot, photo, header, body, compact=True, **_topic_kwargs_for_analyses(analyses)):
         if admin_id:
             await telegram_sender.notify_admin(bot, admin_id, f"Не удалось отправить выпуск {kind}.")
         return 0
@@ -614,7 +615,7 @@ async def update_market_pulse(bot, admin_id: str = None):
             return False
         text = market_pulse.build_pulse_text(snapshot)
         current_id = await storage.get_meta("pulse_message_id")
-        new_id = await telegram_sender.update_pinned_message(bot, text, current_id)
+        new_id = await telegram_sender.update_pinned_message(bot, editorial.compact_report(text), current_id)
         if new_id and new_id != current_id:
             await storage.set_meta("pulse_message_id", new_id)
         if new_id:

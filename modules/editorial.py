@@ -68,6 +68,42 @@ def _watch(analysis):
     return html.escape(text)
 
 
+def _quote(body):
+    # Telegram rejects nested quotes and code entities inside a quote.
+    body = body.replace("<code>", "").replace("</code>", "")
+    return f"<blockquote expandable>{body}</blockquote>"
+
+
+def compact_report(text):
+    """Fold long standalone group reports without changing the saved edition."""
+    if ("<blockquote" in text or "<pre" in text or "<a " in text
+            or (text.count("\n") < 5 and len(text) < 360)):
+        return text
+    heading, _, body = text.partition("\n")
+    if not body.strip() or heading.count("<b>") != heading.count("</b>") or heading.count("<i>") != heading.count("</i>"):
+        return text
+    return heading + "\n" + _quote(body.lstrip("\n"))
+
+
+def compact_digest(chunk):
+    """One quote per Telegram message, with numbered source links outside."""
+    if not chunk.strip() or "<blockquote" in chunk:
+        return chunk
+    links = []
+    parts = []
+    for block in chunk.split("\n\n"):
+        story = re.match(r"<b>([0-9]{2}) / ", block)
+        if story:
+            def move_link(match):
+                links.append(f'<a href="{match[1]}">{story[1]}</a>')
+                return match[2]
+            block = re.sub(r'<a href="([^"]+)">([^<]+)</a>', move_link, block, count=1)
+        parts.append(block)
+    body = "\n\n".join(parts)
+    footer = "\nИсточники  " + "  ·  ".join(links) if links else ""
+    return _quote(body) + footer
+
+
 def breaking(analysis, source, url):
     level = {"critical": "Высокая значимость", "high": "Высокая значимость",
              "medium": "Средняя значимость", "low": "Низкая значимость"}.get(
@@ -78,26 +114,26 @@ def breaking(analysis, source, url):
                "corporate": "КОМПАНИИ", "commodity": "СЫРЬЁ", "geopolitics": "ГЕОПОЛИТИКА",
                "regulatory": "РЕГУЛИРОВАНИЕ", "bonds": "ОБЛИГАЦИИ"}.get(analysis.get("ai_category"), "РЫНКИ")
     blocks = [f"TRIADA / {section} · {level}", f"<b>{title or 'Рыночное событие'}</b>"]
-    if summary and summary.rstrip(".") != title.rstrip("."):
-        blocks.append(summary)
     if analysis.get("source_reliability") == "rumor":
         blocks.insert(2, "<i>Сообщение не подтверждено.</i>")
     elif analysis.get("source_reliability") == "partial":
         blocks.insert(2, "<i>Сведения подтверждены частично.</i>")
+    details = []
+    if summary and summary.rstrip(".") != title.rstrip("."):
+        details.append(summary)
     impact = _e(analysis.get("impact_text"), 400)
     if impact:
-        blocks.append(f"<b>Почему важно</b>\n{impact}")
+        details.append(f"<b>Почему важно</b>\n{impact}")
     watch = _watch(analysis)
     if watch:
-        blocks.append(f"<b>За чем следить</b>\n{watch}")
+        details.append(f"<b>За чем следить</b>\n{watch}")
     assets = _assets(analysis)
     if assets:
-        blocks.append(f"<b>В фокусе</b>  {assets}")
+        details.append(f"<b>В фокусе</b>  {assets}")
     scenario = _e(analysis.get("scenario"), 350)
     risk = _e(analysis.get("risk"), 240)
     critic = analysis.get("_critic")
     dissent = _e(critic.get("critic_note"), 200) if isinstance(critic, dict) and critic.get("agree") is False else ""
-    details = []
     if scenario:
         details.append(f"<b>Сценарий · оценка модели</b>\n{scenario}")
     horizon = {"intraday": "Внутри дня", "short": "1–3 дня", "medium": "1–2 недели", "long": "От месяца"}.get(analysis.get("timeframe"))
@@ -107,14 +143,16 @@ def breaking(analysis, source, url):
         details.append(f"<b>Риск</b>\n{risk or 'Условия реализации не уточнены.'}")
     if dissent:
         details.append(f"<b>Альтернативная оценка</b>\n{dissent}")
-    if details:
-        blocks.append("<blockquote expandable>" + "\n\n".join(details) + "</blockquote>")
     media_note = _e(analysis.get("_editorial_media_note"), 100)
-    if media_note:
+    if details:
+        if media_note:
+            details.append(f"<i>{media_note}</i>")
+        blocks.append(_quote("\n\n".join(details)))
+    elif media_note:
         blocks.append(f"<i>{media_note}</i>")
     published = source_time(analysis.get("_source_at"))
     blocks.append(source_link(source, url) + (f" · {published}" if published else ""))
-    return "\n\n".join(blocks)
+    return "\n".join(blocks)
 
 
 def digest(analyses, limit=4):
