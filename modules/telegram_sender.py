@@ -98,7 +98,7 @@ async def send_text(
     try:
         await bot.send_message(
             chat_id=cid, text=text, parse_mode=ParseMode.HTML,
-            disable_web_page_preview=False, **kwargs,
+            disable_web_page_preview=True, **kwargs,
         )
         return True
     except TelegramError as exc:
@@ -110,7 +110,7 @@ async def send_text(
             try:
                 await bot.send_message(
                     chat_id=cid, text=text, parse_mode=ParseMode.HTML,
-                    disable_web_page_preview=False, message_thread_id=new_id,
+                    disable_web_page_preview=True, message_thread_id=new_id,
                 )
                 return True
             except TelegramError as retry_exc:
@@ -120,7 +120,7 @@ async def send_text(
         try:
             await bot.send_message(
                 chat_id=cid, text=_plain_text(text),
-                disable_web_page_preview=False, **kwargs,
+                disable_web_page_preview=True, **kwargs,
             )
             return True
         except TelegramError:
@@ -158,7 +158,7 @@ async def send_photo_text_detailed(
         # Telegram limits photo captions to 1024 characters, while regular
         # messages allow up to 4096. Keep long BREAKING analysis readable:
         # attach controls to the photo and send the full HTML text separately.
-        split_caption = is_photo and len(caption) > 1024
+        split_caption = is_photo and len(_plain_text(caption).encode("utf-16-le")) > 2048
         photo_caption = "" if split_caption else caption
 
         if isinstance(media, bytes):
@@ -217,7 +217,7 @@ async def send_photo_text_detailed(
             try:
                 await bot.send_message(
                     chat_id=cid, text=_plain_text(caption),
-                    disable_web_page_preview=False, **kwargs,
+                    disable_web_page_preview=True, **kwargs,
                 )
                 return True, f"HTML/photo failed; plain-text fallback succeeded: {error_text}"
             except Exception as text_error:
@@ -230,9 +230,20 @@ async def send_two_messages(
     bot: Bot, media, caption1: str, text2: str, chat_id: str = None,
     message_thread_id: int | None = None, topic_key: str | None = None,
 ) -> bool:
-    ok1 = await send_photo_text(bot, media, caption1, chat_id, message_thread_id, topic_key)
-    ok2 = await send_text(bot, text2, chat_id, message_thread_id, topic_key)
-    return ok1 and ok2
+    # Keep whole stories, entities and links together. Morning data may need
+    # a separate message. Count UTF-16 units conservatively after HTML parsing.
+    chunks = []
+    for block in text2.split("\n\n"):
+        if chunks and len(_plain_text(chunks[-1] + "\n\n" + block).encode("utf-16-le")) <= 8192:
+            chunks[-1] += "\n\n" + block
+        else:
+            chunks.append(block)
+    if not await send_photo_text(bot, media, caption1, chat_id, message_thread_id, topic_key):
+        return False
+    for chunk in chunks:
+        if chunk and not await send_text(bot, chunk, chat_id, message_thread_id, topic_key):
+            return False
+    return True
 
 
 async def notify_admin(bot: Bot, admin_id: str, message: str):

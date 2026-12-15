@@ -7,6 +7,8 @@ Scans for:
 - Top gainers/losers
 """
 import asyncio
+import math
+from html import escape
 import logging
 from datetime import datetime, timedelta
 from typing import Any
@@ -83,6 +85,7 @@ async def _fetch_ticker_technical(symbol: str, period: str = "3mo") -> dict[str,
         return {
             "symbol": symbol,
             "price": current_price,
+            "observed_date": hist.index[-1].date().isoformat(),
             "change_pct": change_pct,
             "volume": current_volume,
             "avg_volume": avg_volume,
@@ -182,10 +185,10 @@ async def scan_top_movers() -> dict[str, list[dict[str, Any]]]:
         await _fetch_ticker_technical(symbol) for symbol in SCAN_UNIVERSE
     ]
 
-    valid_results = [r for r in results if r]
+    valid_results = [r for r in results if r and math.isfinite(r["change_pct"]) and math.isfinite(r["price"])]
 
-    gainers = sorted(valid_results, key=lambda x: x["change_pct"], reverse=True)[:5]
-    losers = sorted(valid_results, key=lambda x: x["change_pct"])[:5]
+    gainers = sorted((r for r in valid_results if r["change_pct"] > 0), key=lambda x: x["change_pct"], reverse=True)[:5]
+    losers = sorted((r for r in valid_results if r["change_pct"] < 0), key=lambda x: x["change_pct"])[:5]
 
     return {
         "gainers": gainers,
@@ -245,25 +248,17 @@ def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict
                 )
 
     elif scan_type == "top_movers":
-        gainers = results.get("gainers", [])
-        losers = results.get("losers", [])
-
-        if gainers:
-            lines.append("<b>🚀 TOP GAINERS:</b>\n")
-            for data in gainers:
-                lines.append(
-                    f"• <b>{data['symbol']}</b>: ${data['price']:.2f} "
-                    f"({data['change_pct']:+.2f}%)\n"
-                )
-            lines.append("")
-
-        if losers:
-            lines.append("<b>💥 TOP LOSERS:</b>\n")
-            for data in losers:
-                lines.append(
-                    f"• <b>{data['symbol']}</b>: ${data['price']:.2f} "
-                    f"({data['change_pct']:+.2f}%)\n"
-                )
+        blocks = []
+        for key, title in (("gainers", "Рост"), ("losers", "Снижение")):
+            rows = results.get(key, [])
+            if rows:
+                lines = [f"{escape(r['symbol'])}  <code>{r['price']:,.2f}  {r['change_pct']:+.2f}%</code>  "
+                         f"{r.get('observed_date', '—')}" for r in rows]
+                blocks.append(f"<b>{title}</b>\n" + "\n".join(lines))
+        if not blocks:
+            return ""
+        return ("TRIADA / <b>Лидеры выборки · USD</b>\n\n" + "\n\n".join(blocks)
+                + "\n\n<i>Yahoo Finance · акции, ETF и криптовалюты · к предыдущему дневному значению.</i>")
 
     timestamp = datetime.now().strftime("%d.%m.%Y %H:%M UTC")
     lines.append(f"\n<i>Обновлено: {timestamp}</i>")

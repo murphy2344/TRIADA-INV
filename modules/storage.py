@@ -948,3 +948,28 @@ async def _read_news_page(limit, *, before=None, hours=None, edition=None, by_de
         if len(result) == limit:
             break
     return result, position
+
+
+async def editorial_rows(start, end, *, pending_only=False):
+    """Source timestamps are UTC ISO text. Read one day at a time for long editions."""
+    from datetime import timedelta, timezone
+    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    states = "processing_status = 'analyzed'" if pending_only else "processing_status IN ('published','analyzed')"
+    while start < end:
+        stop = min(end, start + timedelta(days=1))
+        for row in await _edition_day(start.isoformat(), stop.isoformat(), states):
+            yield row
+        start = stop
+
+
+@failover.operation("news_items", write=False)
+async def _edition_day(start, stop, states):
+    async with db_compat.connect(DB_PATH) as db:
+        async with db.execute(
+            f"""SELECT news_id, title, source, url, published_at, analysis_json
+            FROM news_items WHERE {states} AND analysis_json IS NOT NULL
+            AND substr(news_id,1,7) <> 'digest:' AND published_at >= ? AND published_at < ?
+            ORDER BY published_at DESC, news_id""",
+            (start, stop),
+        ) as cursor:
+            return await cursor.fetchall()

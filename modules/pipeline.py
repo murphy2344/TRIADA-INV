@@ -9,7 +9,7 @@ from modules import news_sources, ai_analyzer, charting, media, formatter, minia
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
 from modules.group_editions import EDITIONS
-from modules import news_updates
+from modules import news_updates, edition_selection
 from modules.track_record import ROUND_TRIP_COST_BPS, benchmark_for
 
 logger = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ async def _get_media(
     if analysis.get("needs_chart") and ticker:
         try:
             data = await asyncio.to_thread(charting.get_sparkline_data, ticker, "5d", interval="1d")
-            image = await asyncio.to_thread(editorial.render_chart, data, ticker)
+            image = await asyncio.to_thread(editorial.render_chart, data, charting.resolve_ticker(ticker))
             if image:
                 analysis["_editorial_media_note"] = "График: исторические закрытия, не прогноз."
                 return image
@@ -271,6 +271,12 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
             logger.info("Skipped (not relevant): %s", title[:60])
             return False
 
+        if (analysis.get("impact_level") not in ("high", "critical")
+                or analysis.get("source_reliability") == "rumor"):
+            analysis["post_type"] = "market_move"
+            await _set_news_state(item.get("id"), "analyzed", analysis, "market_move")
+            return False
+
         await _set_news_state(item.get("id"), "ready_to_publish", analysis=analysis, post_type="BREAKING")
         subject_en = analysis.get("subject_en", "")
         category = analysis.get("category", "market_move")
@@ -279,7 +285,7 @@ async def _publish_breaking_item(bot, item: dict, admin_id: str = None) -> bool:
             logger.info("Skipped (duplicate event): %s / %s", subject_en, category)
             return False
 
-        if analysis.get("impact_level") == "high":
+        if analysis.get("impact_level") in ("high", "critical"):
             critic_result = await asyncio.to_thread(
                 critic.review,
                 analysis.get("summary", ""),
@@ -336,6 +342,11 @@ async def run_breaking(bot, admin_id: str = None):
     except Exception:
         logger.exception("NEWS_QUEUE_READ_FAILED; falling back to current collection")
         pending = collected
+    # The durable queue does not include RSS images. Rejoin only an exact story ID.
+    images = {item["id"]: item["rss_image"] for item in collected if item.get("rss_image")}
+    for item in pending:
+        if item.get("id") in images:
+            item["rss_image"] = images[item["id"]]
     live = news_sources.fresh_breaking_candidates(pending)
     news_list = await asyncio.to_thread(news_sources.fetch_breaking_news, 8, live)
     logger.info("NEWS_QUEUE pending=%d fresh=%d outside_urgent_window=%d fetched=%d",
@@ -380,186 +391,101 @@ async def run_telegram_monitor(bot, admin_id: str = None) -> int:
         return 0
 
 
-async def run_hourly(bot, admin_id: str = None):
-    news_list = await asyncio.to_thread(news_sources.fetch_news, 3)
-    await _archive_news_items(news_list)
-    fresh = []
-    for item in news_list:
-        if not await dedup.is_duplicate(item["id"], item["title"]):
-            fresh.append(item)
-        if len(fresh) >= 4:
-            break
-
-    if not fresh:
+async def _run_edition(bot, kind, admin_id=None):
+    now = datetime.now(MSK)
+    start, end = edition_selection.window(kind, now)
+    if kind == "HOURLY":
+        # Supplement the fast queue with sources outside its polling slice.
+        collected = await asyncio.to_thread(news_sources.fetch_news, 3)
+        await _archive_news_items(collected)
+        pending = await storage.get_pending_news(limit=100)
+        fresh = [item for item in pending if not item.get("analysis")
+                 and edition_selection.eligible(item.get("published_at"), start, end)]
+        if fresh:
+            batch = await asyncio.to_thread(ai_analyzer.analyze_batch, fresh[:4], kind)
+            await _persist_analysis_results(batch)
+    analyses = await edition_selection.select(kind, now)
+    if kind == "HOURLY":
+        fresh = []
+        for a in analyses:
+            if await dedup.is_duplicate(a["_news_id"], a["_raw_title"]):
+                continue
+            if await dedup.is_duplicate_event(a.get("subject_en", ""), a.get("category", "market_move")):
+                continue
+            fresh.append(a)
+        analyses = fresh
+    if not analyses and kind not in ("MORNING", "EVENING"):
+        logger.info("No eligible stories for %s", kind)
         return 0
 
-    analyses = await asyncio.to_thread(ai_analyzer.analyze_batch, fresh, "HOURLY")
-    await _persist_analysis_results(analyses)
-    if not analyses:
+    extra = ""
+    if kind == "HOURLY":
+        header, body = formatter.fmt_hourly_header(now), formatter.fmt_hourly_body(analyses)
+    elif kind == "WEEKLY":
+        header, body = formatter.fmt_weekly(
+            analyses, await _get_fear_greed(), await storage.get_accuracy_stats(days=7))
+    elif kind == "MONTHLY":
+        header, body = formatter.fmt_monthly(analyses)
+    elif kind == "MORNING":
+        header, body = formatter.fmt_morning(analyses, now.strftime("%d.%m.%Y"), await _get_fear_greed())
+        try:
+            from modules import market_snapshot
+            extra = market_snapshot.format_market_snapshot(await market_snapshot.fetch_market_snapshot())
+        except Exception:
+            logger.exception("Morning market data unavailable")
+    else:
+        header, body = formatter.fmt_evening(analyses, now.strftime("%d.%m.%Y"))
+        try:
+            from modules import market_screener
+            movers = await market_screener.scan_top_movers()
+            if any(movers.values()):
+                extra = market_screener.format_screener_results("top_movers", movers)
+        except Exception:
+            logger.exception("Evening leaders unavailable")
+
+    if not analyses and not extra:
+        return 0
+    if kind != "HOURLY":
+        period = f"{start:%d.%m %H:%M} – {end:%d.%m %H:%M} МСК"
+        body = f"<i>Подборка из архива · {period}</i>\n\n{body}" if analyses else ""
+    body = "\n\n".join(filter(None, (body, extra)))
+    photo = await _edition_cover(kind, now, analyses) if analyses else None
+    if not await telegram_sender.send_two_messages(
+            bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)):
         if admin_id:
-            await telegram_sender.notify_admin(bot, admin_id, "❌ Часовой обзор: нет релевантных новостей.")
+            await telegram_sender.notify_admin(bot, admin_id, f"Не удалось отправить выпуск {kind}.")
         return 0
-
-    filtered_analyses = []
-    for a in analyses:
-        subject_en = a.get("subject_en", "")
-        category = a.get("category", "market_move")
-        if await dedup.is_duplicate_event(subject_en, category):
-            logger.info(f"Hourly: skip duplicate event {subject_en}/{category}")
-            continue
-        filtered_analyses.append(a)
-    analyses = filtered_analyses
-
-    if not analyses:
-        return 0
-
-    now    = datetime.now(MSK)
-    header = formatter.fmt_hourly_header(now)
-    body   = formatter.fmt_hourly_body(analyses)
-    photo  = await _edition_cover("HOURLY", now, analyses)
-    ok     = await telegram_sender.send_two_messages(bot, photo, header, body, **_topic_kwargs(analyses[0]))
-
-    if ok:
+    # Recaps never retimestamp previously published breaking news.
+    if kind == "HOURLY":
         await _persist_analysis_results(analyses, "published")
-        await _archive_digest("HOURLY", now, body, analyses)
-        await _mark_digest_items(analyses, fresh, "HOURLY")
+        items = [dict(id=a["_news_id"], title=a["_raw_title"], source=a["_source"], url=a["_url"])
+                 for a in analyses]
+        await _mark_digest_items(analyses, items, kind)
         for a in analyses:
             await dedup.mark_event_published(a.get("subject_en", ""), a.get("category", "market_move"))
-        await storage.increment_stats()
-        return 1
-    else:
-        if admin_id:
-            await telegram_sender.notify_admin(bot, admin_id, "❌ Часовой обзор не вышел. Ошибка отправки.")
-        return 0
+    await _archive_digest(kind, now, body, analyses)
+    await storage.increment_stats()
+    return 1
+
+
+async def run_hourly(bot, admin_id: str = None):
+    return await _run_edition(bot, "HOURLY", admin_id)
 
 
 async def run_morning(bot, admin_id: str = None):
-    news_list = await asyncio.to_thread(news_sources.fetch_news, 4)
-    await _archive_news_items(news_list)
-    fresh = []
-    for item in news_list:
-        if not await dedup.is_duplicate(item["id"], item["title"]):
-            fresh.append(item)
-        if len(fresh) >= 4:
-            break
-
-    fng      = await _get_fear_greed()
-    now      = datetime.now(MSK)
-    date_str = now.strftime("%d %B %Y")
-
-    analyses       = await asyncio.to_thread(ai_analyzer.analyze_batch, fresh, "MORNING") if fresh else []
-    await _persist_analysis_results(analyses)
-    header, body   = formatter.fmt_morning(analyses, date_str, fng)
-
-    # Add Market Snapshot to morning review
-    try:
-        from modules import market_snapshot
-        snapshot_data = await market_snapshot.fetch_market_snapshot()
-        if snapshot_data:
-            snapshot_text = market_snapshot.format_market_snapshot(snapshot_data)
-            sentiment = await market_snapshot.get_market_sentiment()
-            body += f"\n\n{snapshot_text}\n\n<b>Настроение рынка:</b> {sentiment}"
-    except Exception as e:
-        logger.warning(f"Failed to add market snapshot to morning review: {e}")
-
-    photo          = await _edition_cover("MORNING", now, analyses)
-    ok             = await telegram_sender.send_two_messages(
-        bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
-    )
-
-    if ok:
-        await _persist_analysis_results(analyses, "published")
-        await _archive_digest("MORNING", now, body, analyses)
-        await _mark_digest_items(analyses, fresh, "MORNING")
-        await storage.increment_stats()
-        return 1
-    else:
-        if admin_id:
-            await telegram_sender.notify_admin(bot, admin_id, "❌ Утренний обзор не вышел.")
-        return 0
+    return await _run_edition(bot, "MORNING", admin_id)
 
 
 async def run_evening(bot, admin_id: str = None):
-    news_list = await asyncio.to_thread(news_sources.fetch_news, 4)
-    await _archive_news_items(news_list)
-    fresh = []
-    for item in news_list:
-        if not await dedup.is_duplicate(item["id"], item["title"]):
-            fresh.append(item)
-        if len(fresh) >= 4:
-            break
-
-    fng      = await _get_fear_greed()
-    now      = datetime.now(MSK)
-    date_str = now.strftime("%d %B %Y")
-
-    analyses     = await asyncio.to_thread(ai_analyzer.analyze_batch, fresh, "EVENING") if fresh else []
-    await _persist_analysis_results(analyses)
-    header, body = formatter.fmt_evening(analyses, date_str, fng)
-
-    # Add Top Movers to evening review
-    try:
-        from modules import market_screener
-        movers = await market_screener.scan_top_movers()
-        if movers:
-            movers_text = market_screener.format_screener_results("top_movers", movers)
-            body += f"\n\n{movers_text}"
-    except Exception as e:
-        logger.warning(f"Failed to add top movers to evening review: {e}")
-
-    photo        = await _edition_cover("EVENING", now, analyses)
-    ok           = await telegram_sender.send_two_messages(
-        bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
-    )
-
-    if ok:
-        await _persist_analysis_results(analyses, "published")
-        await _archive_digest("EVENING", now, body, analyses)
-        await _mark_digest_items(analyses, fresh, "EVENING")
-        await storage.increment_stats()
-        return 1
-    else:
-        if admin_id:
-            await telegram_sender.notify_admin(bot, admin_id, "❌ Вечерний обзор не вышел.")
-        return 0
+    return await _run_edition(bot, "EVENING", admin_id)
 
 
 async def run_weekly(bot, admin_id: str = None):
-    news_list = await asyncio.to_thread(news_sources.fetch_news, 5)
-    await _archive_news_items(news_list)
-    analyses  = await asyncio.to_thread(ai_analyzer.analyze_batch, news_list[:5], "WEEKLY") if news_list else []
-    await _persist_analysis_results(analyses)
-    fng       = await _get_fear_greed()
-    accuracy  = await storage.get_accuracy_stats(days=7)
-    header, body = formatter.fmt_weekly(analyses, fng, accuracy)
-    photo     = await _edition_cover("WEEKLY", datetime.now(MSK), analyses)
-    ok        = await telegram_sender.send_two_messages(
-        bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
-    )
-    if ok:
-        await _persist_analysis_results(analyses, "published")
-        await _archive_digest("WEEKLY", datetime.now(MSK), body, analyses)
-        await storage.increment_stats()
-        return 1
-    return 0
+    return await _run_edition(bot, "WEEKLY", admin_id)
 
 
 async def run_monthly(bot, admin_id: str = None):
-    news_list = await asyncio.to_thread(news_sources.fetch_news, 6)
-    await _archive_news_items(news_list)
-    analyses  = await asyncio.to_thread(ai_analyzer.analyze_batch, news_list[:6], "MONTHLY") if news_list else []
-    await _persist_analysis_results(analyses)
-    header, body = formatter.fmt_monthly(analyses)
-    photo     = await _edition_cover("MONTHLY", datetime.now(MSK), analyses)
-    ok        = await telegram_sender.send_two_messages(
-        bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
-    )
-    if ok:
-        await _persist_analysis_results(analyses, "published")
-        await _archive_digest("MONTHLY", datetime.now(MSK), body, analyses)
-        await storage.increment_stats()
-        return 1
-    return 0
+    return await _run_edition(bot, "MONTHLY", admin_id)
 
 
 async def run_exchange_openings(bot, now=None):
@@ -967,9 +893,8 @@ async def run_market_snapshot(bot, admin_id: str = None) -> int:
             return 0
 
         text = market_snapshot.format_market_snapshot(data)
-        sentiment = await market_snapshot.get_market_sentiment()
-        text += f"\n\n<b>Настроение рынка:</b> {sentiment}"
-
+        if not text:
+            return 0
         ok = await _publish_group_edition(bot, "MARKET_SNAPSHOT", text, _topic_kwargs_for_key("markets"))
         if ok:
             await storage.increment_stats()

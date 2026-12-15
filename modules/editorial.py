@@ -9,7 +9,13 @@ def _text(value, limit):
     if not isinstance(value, str):
         return ""
     value = " ".join(value.split())
-    return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
+    if len(value) <= limit:
+        return value
+    prefix = value[:limit - 1]
+    sentence = max(prefix.rfind(mark) for mark in (". ", "! ", "? "))
+    if sentence >= limit // 2:
+        return prefix[:sentence + 1]
+    return (prefix.rsplit(" ", 1)[0] or prefix).rstrip(" ,—") + "…"
 
 
 def _e(value, limit=500):
@@ -56,6 +62,8 @@ def breaking(analysis, source, url):
               summary or "Подробности события пока недоступны."]
     if analysis.get("source_reliability") == "rumor":
         blocks.insert(2, "<i>Сообщение не подтверждено.</i>")
+    elif analysis.get("source_reliability") == "partial":
+        blocks.insert(2, "<i>Сведения подтверждены частично.</i>")
     impact = _e(analysis.get("impact_text"), 400)
     if impact:
         blocks.append(f"<b>Почему важно</b>\n{impact}")
@@ -91,14 +99,20 @@ def digest(analyses, limit=4):
     # Keep messages below Telegram's 4096 visible-character limit even on
     # months with many stories. Link markup is not counted in visible text.
     for index, analysis in enumerate(analyses[:limit], 1):
-        title = _e(analysis.get("title") or analysis.get("headline_ru"), 130)
-        summary = _e(analysis.get("summary") or analysis.get("summary_ru"), 180)
+        title = _e(analysis.get("headline_ru") or analysis.get("title"), 130)
+        summary = _e(analysis.get("summary_ru") or analysis.get("summary"), 180)
         impact = _e(analysis.get("impact_text"), 150)
         lines = [f"<b>{index:02d} / {title or 'Рыночное событие'}</b>", summary]
+        if summary.rstrip(".") == title.rstrip("."):
+            lines.pop()
         if analysis.get("source_reliability") == "rumor":
             lines.append("<i>Не подтверждено.</i>")
-        if impact:
-            lines.append(f"<b>Влияние · оценка</b>  {impact}")
+        elif analysis.get("source_reliability") == "partial":
+            lines.append("<i>Сведения подтверждены частично.</i>")
+        if impact and impact != summary:
+            level = {"high": "высокая", "critical": "высокая", "medium": "средняя", "low": "низкая"}.get(analysis.get("impact_level"))
+            heading = f"Значимость · {level}" if level else "Влияние · оценка"
+            lines.append(f"<b>{heading}</b>  {impact}")
         assets = _assets(analysis)
         if assets:
             lines.append(assets)
