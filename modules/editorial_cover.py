@@ -65,8 +65,8 @@ def render_cover(kind, now, analyses):
     draw.text((64, 429), "МАТЕРИАЛЫ В ВЫПУСКЕ", font=font(22), fill="#9B9CA3")
     draw.text((64, 472), f"{context['count']:02d}", font=font(66, True), fill="#F5F5F7")
     if context["tickers"]:
-        draw.text((345, 429), "ИНСТРУМЕНТЫ В ФОКУСЕ", font=font(22), fill="#9B9CA3")
-        fitted("  ·  ".join(context["tickers"]), (345, 487), 35, 790, True)
+        draw.text((410, 429), "ИНСТРУМЕНТЫ В ФОКУСЕ", font=font(22), fill="#9B9CA3")
+        fitted("  ·  ".join(context["tickers"]), (410, 487), 35, 726, True)
     draw.text((64, 612), "Факты  /  Контекст  /  Рынки", font=font(23), fill="#9B9CA3")
     result = io.BytesIO()
     image.save(result, format="JPEG", quality=90, optimize=True)
