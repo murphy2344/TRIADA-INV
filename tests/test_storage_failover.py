@@ -192,7 +192,7 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(await storage.get_user_alerts(1)), 1)
 
     async def test_recommendation_backup_counts_values_and_preserves_every_row(self):
-        async with psycopg.AsyncConnection.connect(self.dsn) as pg:
+        async with await psycopg.AsyncConnection.connect(self.dsn) as pg:
             await pg.execute("""INSERT INTO recommendations(ticker, subject)
                                 SELECT 'ABC', 'Проверка ' || n FROM generate_series(1, 200) AS n""")
             cur = await pg.execute("SELECT sum(octet_length(row_to_json(t)::text)) FROM recommendations t")

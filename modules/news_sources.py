@@ -114,6 +114,13 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
         with _state_lock:
             _feed_attempts[source] = _feed_attempts.get(source, 0) + 1
         response = requests.get(feed_url, timeout=(3, RSS_TIMEOUT_SECONDS), headers=headers)
+        monetary_only = (response.status_code == 404 and
+                         feed_url == "https://www.federalreserve.gov/feeds/press_all.xml")
+        if monetary_only:
+            # Official narrower feed. Never send the main feed's validators
+            # or fall back on throttling or access denial.
+            response = requests.get("https://www.federalreserve.gov/feeds/press_monetary.xml",
+                                    timeout=(3, RSS_TIMEOUT_SECONDS), headers={"User-Agent": RSS_USER_AGENT})
         if response.status_code == 304:
             logger.debug("RSS_NOT_MODIFIED source=%s", source)
             with _state_lock:
@@ -162,8 +169,12 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
                 "published_at": _published_at(entry),
                 "source_domain": host,
             })
+        if not items:
+            raise ValueError("No usable articles in RSS response")
+        if monetary_only:
+            logger.info("RSS_LIMITED_COVERAGE source=Federal Reserve scope=monetary")
         with _state_lock:
-            _feed_cache_headers[source] = cache_headers
+            _feed_cache_headers[source] = {} if monetary_only else cache_headers
             _feed_items_cache[source] = [dict(item) for item in items]
             _feed_last_success[source] = time.monotonic()
             _feed_last_status[source] = str(response.status_code)
