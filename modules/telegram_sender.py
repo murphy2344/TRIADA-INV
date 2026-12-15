@@ -207,10 +207,12 @@ async def send_photo_text_detailed(
                 logger.error("Forum topic retry failed: %s", error_text)
                 return False, f"forum topic unavailable: {error_text}"
 
+        # No dangling media reference if Telegram rejected the attachment.
+        caption = re.sub(r"\n\n<i>(?:На графике показана|Иллюстрация из ленты|График к новости|Фото к новости)[^<]*</i>", "", caption)
         # If only the photo fails, preserve the actual news as text in the same topic.
         try:
             await bot.send_message(
-                chat_id=cid, text=caption, parse_mode=ParseMode.HTML, **kwargs,
+                chat_id=cid, text=caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup, disable_web_page_preview=True, **kwargs,
             )
             return True, f"photo failed but text fallback succeeded: {error_text}"
         except Exception:
@@ -238,11 +240,17 @@ async def send_two_messages(
             chunks[-1] += "\n\n" + block
         else:
             chunks.append(block)
-    if not await send_photo_text(bot, media, caption1, chat_id, message_thread_id, topic_key):
+    sent, detail = await send_photo_text_detailed(
+        bot, media, caption1, chat_id, message_thread_id, topic_key)
+    if not sent:
         return False
+    visual = "text"
+    if media and "fallback" not in detail:
+        visual = "chart" if "График к новости" in caption1 else "photo" if "Фото к новости" in caption1 else "cover"
     for chunk in chunks:
         if chunk and not await send_text(bot, chunk, chat_id, message_thread_id, topic_key):
             return False
+    logger.info("EDITORIAL_SENT kind=digest media=%s chunks=%d", visual, len(chunks))
     return True
 
 

@@ -23,7 +23,7 @@ class EditorialTests(unittest.TestCase):
     def test_public_news_separates_interpretation_and_risk(self):
         text = editorial.breaking(self.story, self.story["_source"], self.story["_url"])
         for expected in ("Ставка &lt; прогноз", "Почему важно", "Сценарий · оценка модели",
-                         "Риск", "SPY · TLT", "14.12.2026 16:00 +0000", "&amp;b=2"):
+                         "Риск", "SPY · TLT", "14.12.2026 · 19:00 МСК", "&amp;b=2"):
             self.assertIn(expected, text)
         self.assertNotIn("99%", text)
         self.assertNotIn("Лонг", text)

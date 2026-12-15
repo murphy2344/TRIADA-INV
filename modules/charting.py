@@ -889,6 +889,10 @@ def get_sparkline_data(ticker_raw: str, period: str = "5d", *, interval: str = "
         data = _fetch_yfinance_history(ticker, period=period, interval=interval)
         if data is None or data.empty:
             return None
+        if interval == "1d":
+            if "Close" not in data:
+                return None
+            data = data.sort_index()
         close = data["Close"] if "Close" in data.columns else data.iloc[:, 0]
         if hasattr(close, "columns"):
             close = close.iloc[:, 0]
@@ -901,6 +905,7 @@ def get_sparkline_data(ticker_raw: str, period: str = "5d", *, interval: str = "
         observed_at = last_bar.date().isoformat() if interval in {"1d", "1wk"} else last_bar.isoformat()
         return {
             "ticker": ticker, "values": values, "last": values[-1], "change_pct": pct,
+            **({"started_at": close.index[0].date().isoformat()} if interval == "1d" else {}),
             "observed_at": observed_at,
         }
     except Exception as e:

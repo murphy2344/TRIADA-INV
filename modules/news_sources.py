@@ -60,20 +60,27 @@ def _make_id(url: str, title: str) -> str:
 
 
 def _extract_rss_image(entry) -> str | None:
-    for group in (entry.get("media_content", []), entry.get("media_thumbnail", [])):
-        for media in group:
-            url = media.get("url", "")
-            if url:
-                return url
-    for enclosure in entry.get("enclosures", []):
-        url = enclosure.get("url", "")
-        if url and enclosure.get("type", "").startswith("image/"):
-            return url
-    for link in entry.get("links", []):
-        url = link.get("href", "")
-        if url and link.get("type", "").startswith("image/"):
-            return url
-    return None
+    """Prefer a full-sized still to a thumbnail, video or tracking pixel."""
+    choices = []
+    for group in ("media_content", "enclosures", "links", "media_thumbnail"):
+        for media in entry.get(group) or []:
+            url = media.get("url") or media.get("href") or ""
+            mime = (media.get("type") or "").lower()
+            if not isinstance(url, str) or not url.startswith("https://"):
+                continue
+            if (mime or group in ("enclosures", "links")) and not mime.startswith("image/"):
+                continue
+            if media.get("medium") in ("video", "audio"):
+                continue
+            try:
+                width = int(media.get("width") or 0)
+                height = int(media.get("height") or 0)
+            except (TypeError, ValueError):
+                continue
+            if (width and width < 240) or (height and height < 120):
+                continue
+            choices.append((group != "media_thumbnail", width, url))
+    return max(choices)[2] if choices else None
 
 
 def _published_at(entry) -> str:
