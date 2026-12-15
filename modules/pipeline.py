@@ -55,6 +55,16 @@ def _topic_kwargs_for_analyses(analyses: list[dict]) -> dict:
     return _topic_kwargs()
 
 
+async def _edition_cover(kind, now, analyses):
+    """Cover failures must never block the actual edition."""
+    try:
+        from modules.editorial_cover import render_cover
+        return await asyncio.to_thread(render_cover, kind, now, analyses)
+    except Exception:
+        logger.exception("Editorial cover unavailable: %s", kind)
+        return None
+
+
 async def _get_media(
     analysis: dict,
     rss_image: str | None = None,
@@ -406,7 +416,7 @@ async def run_hourly(bot, admin_id: str = None):
     now    = datetime.now(MSK)
     header = formatter.fmt_hourly_header(now)
     body   = formatter.fmt_hourly_body(analyses)
-    photo  = "assets/stubs/hourly.jpg"
+    photo  = await _edition_cover("HOURLY", now, analyses)
     ok     = await telegram_sender.send_two_messages(bot, photo, header, body, **_topic_kwargs(analyses[0]))
 
     if ok:
@@ -452,7 +462,7 @@ async def run_morning(bot, admin_id: str = None):
     except Exception as e:
         logger.warning(f"Failed to add market snapshot to morning review: {e}")
 
-    photo          = "assets/stubs/morning.jpg"
+    photo          = await _edition_cover("MORNING", now, analyses)
     ok             = await telegram_sender.send_two_messages(
         bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
     )
@@ -497,7 +507,7 @@ async def run_evening(bot, admin_id: str = None):
     except Exception as e:
         logger.warning(f"Failed to add top movers to evening review: {e}")
 
-    photo        = "assets/stubs/evening.jpg"
+    photo        = await _edition_cover("EVENING", now, analyses)
     ok           = await telegram_sender.send_two_messages(
         bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
     )
@@ -522,7 +532,7 @@ async def run_weekly(bot, admin_id: str = None):
     fng       = await _get_fear_greed()
     accuracy  = await storage.get_accuracy_stats(days=7)
     header, body = formatter.fmt_weekly(analyses, fng, accuracy)
-    photo     = "assets/stubs/weekly.jpg"
+    photo     = await _edition_cover("WEEKLY", datetime.now(MSK), analyses)
     ok        = await telegram_sender.send_two_messages(
         bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
     )
@@ -540,7 +550,7 @@ async def run_monthly(bot, admin_id: str = None):
     analyses  = await asyncio.to_thread(ai_analyzer.analyze_batch, news_list[:6], "MONTHLY") if news_list else []
     await _persist_analysis_results(analyses)
     header, body = formatter.fmt_monthly(analyses)
-    photo     = "assets/stubs/monthly.jpg"
+    photo     = await _edition_cover("MONTHLY", datetime.now(MSK), analyses)
     ok        = await telegram_sender.send_two_messages(
         bot, photo, header, body, **_topic_kwargs_for_analyses(analyses)
     )
