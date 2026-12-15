@@ -55,20 +55,37 @@ async def select(kind, now):
         rank = LEVEL.get(str(a.get("impact_level")), 0)
         candidates.append((rank, bool(a.get("impact_text")), stamp, day, a))
     candidates.sort(key=lambda c: c[:3], reverse=True)
-    chosen, days, urls, titles = [], set(), set(), set()
-    for diverse in ([True, False] if recap else [False]):
+    chosen, days, urls, titles = set(), set(), set(), set()
+
+    def ranked():
+        seen_days, lead, rest = set(), [], []
         for _, _, _, day, a in candidates:
+            if a["_news_id"] in chosen:
+                (rest if day in seen_days else lead).append(a)
+                seen_days.add(day)
+        return lead + rest
+
+    # For equal materiality spread the selection across the period, so the
+    # last five busy trading days cannot crowd out earlier weeks.
+    spans = set()
+    length = max(1, (end.date() - start.date()).days + 1)
+    for mode in (("span", "day", "fill") if recap else ("fill",)):
+        for rank, _, _, day, a in candidates:
+            span = (day - start.date()).days * 5 // length
+            if mode == "span" and (span in spans or rank < candidates[0][0]):
+                continue
             title = re.sub(r"\W+", "", a.get("headline_ru") or a["title"]).casefold()
             url = a["_url"].split("#")[0]
-            if (diverse and day in days) or url in urls or title in titles:
+            if (mode != "fill" and day in days) or url in urls or title in titles:
                 continue
             if any(len(title) >= 30 and len(old) >= 30 and
                    (title.startswith(old) or old.startswith(title)) for old in titles):
                 continue
-            chosen.append(a)
+            chosen.add(a["_news_id"])
+            spans.add(span)
             days.add(day)
             urls.add(url)
             titles.add(title)
             if len(chosen) == (5 if recap else 4):
-                return chosen
-    return chosen
+                return ranked()
+    return ranked()
