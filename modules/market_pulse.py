@@ -2,6 +2,7 @@
 import datetime
 import logging
 import math
+from html import escape
 
 logger = logging.getLogger(__name__)
 
@@ -21,32 +22,31 @@ def _download_quote(ticker: str) -> dict | None:
         if not math.isfinite(current):
             return None
         change = (current / previous - 1) * 100 if previous and math.isfinite(previous) else None
-        return {"value": current, "change_pct": change, "observed_date": closes.index[-1].date().isoformat()}
+        return {
+            "value": current, "change_pct": change,
+            "previous": previous if previous is not None and math.isfinite(previous) else None,
+            "observed_date": closes.index[-1].date().isoformat(),
+        }
     except Exception as exc:
         logger.warning("Global quote %s failed: %s", ticker, exc)
         return None
 
 
-def _emoji(change: float | None) -> str:
-    if change is None:
-        return "🟡"
-    if change > 0.5:
-        return "🟢"
-    if change < -0.5:
-        return "🔴"
-    return "🟡"
-
-
-def _format_quote(label: str, quote: dict | None, decimals: int = 2) -> str:
-    if not quote:
-        return f"🟡<b>{label}</b> n/d"
-    change = quote.get("change_pct")
-    change_text = "n/d" if change is None else f"{change:+.2f}%"
-    return (
-        f"{_emoji(change)}<b>{label}</b> "
-        f"<code>{quote['value']:,.{decimals}f}{'%' if label == '10Y' else ''}</code> "
-        f"<code>{change_text}</code>"
-    )
+def _format_quote(row):
+    label = row["label"]
+    name = {"SPX": "S&P 500", "10Y": "США · 10 лет", "WTI": "WTI, фьючерс",
+            "Золото": "Золото, фьючерс"}.get(label, label)
+    value = row.get("value")
+    if value is None or not math.isfinite(value):
+        return f"{escape(name)}  ·  нет данных"
+    change = row.get("change_pct")
+    delta = f"{change:+.2f}%" if change is not None and math.isfinite(change) else ""
+    unit = {"10Y": "%", "WTI": " $/барр.", "Золото": " $/унц."}.get(label, "")
+    if label == "10Y":
+        prev = row.get("previous")
+        delta = f"{(value - prev) * 100:+.1f} б.п." if prev is not None else ""
+    date = escape(row.get("observed_date") or "дата неизвестна")
+    return f"<b>{escape(name)}</b>  {date}\n<code>{value:,.2f}{unit}   {delta}</code>"
 
 
 def collect_pulse() -> dict:
@@ -68,6 +68,7 @@ def build_pulse_text(snapshot=None) -> str:
     now = datetime.datetime.fromisoformat(snapshot["as_of"]).astimezone(
         datetime.timezone(datetime.timedelta(hours=3))
     )
-    lines = [_format_quote(row["label"], row if row["value"] is not None else None) for row in snapshot["quotes"]]
-    return (f"<b>📊 ПУЛЬС РЫНКА</b> <code>{now:%H:%M} МСК</code>\n\n"
-            + "\n".join(" | ".join(lines[start:end]) for start, end in [(0, 2), (2, 5), (5, 7)]))
+    lines = [_format_quote(row) for row in snapshot["quotes"]]
+    return (f"TRIADA / <b>Пульс рынка</b>\nСбор данных · {now:%d.%m %H:%M} МСК\n\n"
+            + "\n\n".join(lines)
+            + "\n\n<i>Yahoo Finance · изменение к предыдущему дневному значению. Возможна задержка.</i>")

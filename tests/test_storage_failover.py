@@ -458,7 +458,7 @@ asyncio.run(main())
              patch.object(dedup, "_redis", failover.redis_command), \
              patch.object(pipeline.news_sources, "fetch_news", return_value=[item]), \
              patch.object(pipeline.news_sources, "fetch_breaking_news", side_effect=lambda _, pending: pending), \
-             patch.object(pipeline.ai_analyzer, "analyze", return_value={"subject_en": "fixture"}), \
+             patch.object(pipeline.ai_analyzer, "analyze", return_value={"subject_en": "fixture", "impact_level": "high"}), \
              patch.object(pipeline, "_get_media", AsyncMock(return_value=None)), \
              patch.object(pipeline.telegram_sender, "send_photo_text_detailed", send):
             self.assertEqual(await pipeline.run_breaking(object()), 1)

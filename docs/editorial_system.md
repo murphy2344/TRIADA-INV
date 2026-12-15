@@ -15,3 +15,11 @@ Public group only. Mini App and personal portfolio interfaces remain unchanged.
 - Rendering runs off the asyncio event loop. On rendering failure the existing sender publishes the heading and text instead; no schedule, topic routing, archive, or Mini App change.
 - Offline tests validate all five variants, empty editions, duplicate/invalid tickers and timestamp conversion. A real Telegram publication still requires acceptance verification.
 - The collection window for weekly/monthly editions and quantitative market-impact validation remain separate tasks; a cover date is the publication time, not evidence that the news covers the entire period.
+
+## Phase 3 — publication rules
+
+- A separate alert requires high or critical relevance. Rumors are held back. Other relevant analysis remains available to the hourly selection without a repeat model call. Partial reports are labeled. This changes which stories trigger Track Record, which still records only sent alerts.
+- Hourly covers the preceding complete Moscow hour. Morning and evening summarize the preceding 12 hours. Weekly starts Monday at midnight and monthly starts on the first day of the month. Both end at compilation time. Coverage depends on available reporting.
+- Select Russian stories with a dated source and link from analyzed and published material. Exclude prior editions. Rank by qualitative impact, presence of an explanation and recency. Weekly and monthly spread top-ranked stories across five portions of the period and prefer distinct dates before filling remaining slots. Recaps reuse the original assessment without reissuing trading signals.
+- Rejoin RSS images by story ID for the active poll and compare chart identities after explicit alias resolution. Images remain illustrative. A delayed retry without an image can still publish text.
+- The pinned pulse, snapshots and leaders show observation dates. Yield moves use basis points. Growth and decline lists require matching signs. Quotes may be delayed or include an unfinished session.
