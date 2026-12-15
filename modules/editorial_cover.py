@@ -2,6 +2,7 @@
 import io
 import re
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from modules.group_editions import EDITIONS
 
@@ -13,6 +14,7 @@ def cover_context(kind, now, analyses):
     """Describe only the stories actually included in the edition body."""
     if kind not in LIMITS or not isinstance(now, datetime) or now.utcoffset() is None:
         raise ValueError("Invalid edition or timezone")
+    now = now.astimezone(ZoneInfo("Europe/Moscow"))
     stories = analyses[:LIMITS[kind]]
     tickers = []
     for story in stories:
@@ -34,10 +36,8 @@ def cover_context(kind, now, analyses):
 
 def render_cover(kind, now, analyses):
     from PIL import Image, ImageDraw, ImageFont
-    from zoneinfo import ZoneInfo
 
-    context = cover_context(kind, now.astimezone(ZoneInfo("Europe/Moscow"))
-                            if now.utcoffset() is not None else now, analyses)
+    context = cover_context(kind, now, analyses)
     image = Image.new("RGB", (1200, 675), "#08090B")
     draw = ImageDraw.Draw(image)
 
