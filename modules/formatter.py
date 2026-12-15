@@ -1,4 +1,5 @@
 import html
+from modules import editorial
 from datetime import datetime, timedelta
 import pytz
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -66,45 +67,9 @@ def _chip_line(chip_data: dict | None) -> str:
 
 
 def fmt_breaking(analysis: dict, source: str | None, url: str | None, chip_data: dict | None = None) -> str:
-    assets = analysis.get("affected_assets", [])
-    asset_lines = "\n".join(
-        f"• {_e(item)}" for item in assets
-    ) or "• Нет конкретного актива"
-    impact_level = analysis.get("impact_level", "low")
-    impact_text = {
-        "high": "🔴 ВЫСОКОЕ ВЛИЯНИЕ",
-        "medium": "🟡 СРЕДНЕЕ ВЛИЯНИЕ",
-        "low": "🟢 НИЗКОЕ ВЛИЯНИЕ",
-    }.get(impact_level, "🟡 ВЛИЯНИЕ")
-    confidence = analysis.get("confidence")
-    confidence_text = (
-        f"{round(float(confidence) * 100)}%" if confidence is not None else "н/д"
-    )
-    tags = " ".join(
-        f"<code>#{_e(str(item)).replace(' ', '')}</code>" for item in assets[:5]
-    )
-    source_block = (
-        f"<b>🏛️ Источник:</b> {_e(source or 'не указан')}"
-        + (f" · <a href='{html.escape(str(url), quote=True)}'>читать</a>" if url else "")
-    )
-    return (
-        f"{_chip_line(chip_data)}"
-        f"<b>{impact_text}</b>{f' · {tags}' if tags else ''}\n\n"
-        f"<b>{_e(analysis.get('headline_ru') or analysis.get('subject') or analysis.get('title', ''))}</b>\n\n"
-        f"<b>Факт:</b> {_e(analysis.get('summary_ru') or analysis.get('summary', ''))}\n\n"
-        f"<b>Активы:</b>\n{asset_lines}\n\n"
-        f"<b>Почему важно:</b> {_e(analysis.get('impact_text', ''))}\n\n"
-        f"<blockquote expandable>"
-        f"<b>🔮 Сценарий:</b>\n{_e(analysis.get('scenario', ''))}\n\n"
-        f"<b>💡 Рекомендация:</b>\n<code>{_e(REC_MAP.get(analysis.get('recommendation'), 'Нейтрально'))}</code>"
-        f" | Горизонт: {_e(analysis.get('timeframe', 'н/д'))} | Уверенность: {confidence_text}\n\n"
-        f"<b>⚠️ Риск:</b>\n{_e(analysis.get('risk', 'Не указан'))}"
-        f"</blockquote>\n\n"
-        f"{source_block}\n"
-        f"<b>⏱️ Опубликовано:</b> {datetime.now(pytz.UTC):%H:%M} UTC "
-        f"({datetime.now(MSK):%H:%M} МСК)\n\n"
-        f"<i>⚠️ Не является инвестиционной рекомендацией.</i>"
-    )
+    # Preserve the signature for callers; the chart already carries its own
+    # source and date. Untimestamped quote chips are deliberately not printed.
+    return editorial.breaking(analysis, source, url)
 
 
 def breaking_keyboard(analysis: dict, source_url: str | None, asset_url: str = "") -> InlineKeyboardMarkup | None:
@@ -113,97 +78,46 @@ def breaking_keyboard(analysis: dict, source_url: str | None, asset_url: str = "
     if asset_url:
         rows.append([InlineKeyboardButton(f"Открыть {ticker}", url=asset_url)])
     elif ticker:
-        rows.append([InlineKeyboardButton("📈 График", callback_data=f"chart_{ticker}")])
+        rows.append([InlineKeyboardButton("График", callback_data=f"chart_{ticker}")])
     if source_url:
-        rows.append([InlineKeyboardButton("📰 Источник", url=source_url)])
-    rows.append([InlineKeyboardButton("📊 Трек-рекорд", callback_data="status")])
+        rows.append([InlineKeyboardButton("Источник", url=source_url)])
+    rows.append([InlineKeyboardButton("Track Record", callback_data="status")])
     return InlineKeyboardMarkup(rows) if rows else None
 
 
 def fmt_hourly_header(now: datetime = None) -> str:
-    if not now:
-        now = datetime.now(MSK)
-    prev_h = now.replace(minute=0, second=0, microsecond=0)
-    start = (prev_h - timedelta(hours=1)).strftime("%H:00")
-    end = prev_h.strftime("%H:00")
-    return (
-        f"<b>НОВОСТИ ЗА ЧАС</b>\n\n"
-        f"<b>Новости за {start}–{end} МСК</b>\n"
-        f"Главные события последнего часа на финансовых рынках.\n\n"
-        f"#ДайджестЧас #Рынок #Инвестиции"
-    )
+    now = now or datetime.now(MSK)
+    end = now.replace(minute=0, second=0, microsecond=0)
+    start = end - timedelta(hours=1)
+    return f"TRIADA / ОБЗОР\n\n<b>Рынки за час</b>\n{start:%H:%M}–{end:%H:%M} МСК"
 
 
 def fmt_hourly_body(analyses: list) -> str:
-    body = "<blockquote expandable>"
-    for a in analyses[:4]:
-        rec = REC_MAP.get(a.get("recommendation", ""), a.get("recommendation", ""))
-        body += (
-            f"— <b>{_e(a.get('title', ''))}</b>\n"
-            f"Суть: {_e(a.get('summary', '')[:200])}\n"
-            f"Влияние: {_impact(a)}\n"
-            f"Идея: {rec}\n\n"
-        )
-    sources = "\n".join(
-        f"• <a href='{a.get('_url', '#')}'>{_e(a.get('_source', ''))}</a>"
-        for a in analyses[:4]
-    )
-    body += f"</blockquote>\n\nИсточники:\n{sources}"
-    return body
+    return editorial.digest(analyses)
 
 
 def fmt_morning(analyses: list, date_str: str, fng: str = "") -> tuple[str, str]:
-    header = f"<b>ГЛАВНЫЕ СОБЫТИЯ НОЧИ | {date_str} | Москва</b>"
-    if fng:
-        header += f"\n\n{fng}"
-    header += "\n\n#УтренниОбзор #Рынок #Инвестиции"
-    body = "<blockquote expandable>"
-    for a in analyses[:4]:
-        body += (
-            f"• <b>{_e(a.get('title', ''))}</b>\n"
-            f"{_e(a.get('summary', '')[:250])}\n"
-            f"Для рынка сегодня: {_e(a.get('scenario', ''))}\n\n"
-        )
-    body += "</blockquote>"
-    return header, body
+    header = f"TRIADA / ОБЗОР\n\n<b>Перед открытием рынков</b>\n{_e(date_str)} · МСК"
+    return header + (f"\n\nКрипторынок · страх и жадность\n{_e(fng)}" if fng else ""), editorial.digest(analyses)
 
 
 def fmt_evening(analyses: list, date_str: str, fng: str = "") -> tuple[str, str]:
-    header = f"<b>ИТОГИ ДНЯ | {date_str} | Москва</b>"
-    if fng:
-        header += f"\n\n{fng}"
-    header += "\n\n#ИтогиДня #Рынок #Инвестиции"
-    body = "<blockquote expandable>"
-    for a in analyses[:4]:
-        body += (
-            f"• <b>{_e(a.get('title', ''))}</b>\n"
-            f"{_e(a.get('summary', '')[:250])}\n"
-            f"Влияние: {_impact(a)}\n\n"
-        )
-    if analyses:
-        body += f"\n<b>Подготовка к завтрашнему дню:</b>\n{_e(analyses[0].get('scenario', ''))}"
-    body += "</blockquote>"
-    return header, body
+    header = f"TRIADA / ОБЗОР\n\n<b>Итоги торгового дня</b>\n{_e(date_str)} · МСК"
+    return header, editorial.digest(analyses)
 
 
 def fmt_weekly(analyses: list, fng: str = "", accuracy: dict | None = None) -> tuple[str, str]:
-    header = "<b>ИТОГИ НЕДЕЛИ | РЫНОК</b>\n\n#ИтогиНедели #Рынок #Инвестиции"
-    body = "<blockquote expandable>"
-    for a in analyses[:5]:
-        body += (
-            f"• <b>{_e(a.get('title', ''))}</b>\n"
-            f"{_e(a.get('summary', '')[:200])}\n\n"
-        )
+    header = "TRIADA / ОБЗОР\n\n<b>Неделя на рынках</b>"
     if fng:
-        body += f"\n<b>Индекс страха и жадности:</b> {fng}"
+        header += f"\n\nКрипторынок · страх и жадность\n{_e(fng)}"
+    body = editorial.digest(analyses, 5)
     if accuracy and accuracy.get("total"):
-        body += (
-            f"\n\n<b>🎯 Точность рекомендаций за неделю:</b> "
-            f"<b>{accuracy['accuracy_pct']}%</b> "
-            f"({accuracy['correct']}/{accuracy['total']} верных)"
-        )
-    body += "</blockquote>"
+        body += (f"\n\n<b>Track Record · 7 дней</b>\nСовпадение направления: "
+                 f"{_e(accuracy.get('correct'))}/{_e(accuracy.get('total'))}. "
+                 "Не показатель доходности.")
     return header, body
+
+
 
 
 PERIOD_LABELS = {"day": "За день", "week": "За неделю", "month": "За месяц", "year": "За год"}
@@ -238,23 +152,7 @@ def fmt_leaders(all_periods: dict) -> tuple[str, str]:
 
 
 def fmt_monthly(analyses: list) -> tuple[str, str]:
-    header = "<b>ИТОГИ МЕСЯЦА</b>\n\n#ИтогиМесяца #Рынок #Инвестиции"
-    body = "<blockquote expandable><b>Главные макрособытия:</b>\n\n"
-    for a in analyses[:6]:
-        body += (
-            f"• <b>{_e(a.get('title', ''))}</b>\n"
-            f"{_e(a.get('summary', '')[:200])}\n\n"
-        )
-    body += "\n<b>Ключевые активы месяца:</b>\n"
-    all_assets = []
-    for a in analyses[:6]:
-        assets = a.get("affected_assets", [])
-        if isinstance(assets, list):
-            all_assets.extend(assets)
-    if all_assets:
-        body += _e(", ".join(dict.fromkeys(all_assets))[:300])
-    body += "</blockquote>"
-    return header, body
+    return "TRIADA / ОБЗОР\n\n<b>Месяц на рынках</b>", editorial.digest(analyses, 5)
 
 
 def fmt_technical_alert(ticker: str, signals: list) -> str:
