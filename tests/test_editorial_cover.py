@@ -19,7 +19,7 @@ class EditorialCoverTests(unittest.TestCase):
             context = cover_context(kind, self.now, stories)
             self.assertEqual(context["count"], limit)
             self.assertEqual(context["date"], "15.12.2026  ·  07:30 МСК")
-            self.assertEqual(context["tickers"], ["SPY", "QQQ", "GC=F"] + (["TLT"] if limit == 5 else []))
+            self.assertEqual(context["tickers"], ["SPY", "QQQ"] + (["GC=F"] if limit >= 2 else []) + (["TLT"] if limit == 5 else []))
 
     def test_empty_edition_has_no_invented_tickers(self):
         context = cover_context("MORNING", self.now, [])

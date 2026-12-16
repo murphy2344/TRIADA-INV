@@ -63,6 +63,36 @@ def _plain_text(text: str) -> str:
     return html.unescape(re.sub(r"<[^>]*>", "", str(text or "")))
 
 
+def _fallback_text(text):
+    """Retain the original URLs when Telegram refuses styled text."""
+    linked = re.sub(r'<a href="([^"]+)">([^<]+)</a>', r'\2 (\1)', text)
+    plain = _plain_text(linked)
+    return plain if len(plain.encode("utf-16-le")) <= 8192 else _plain_text(text)
+
+
+def report_parts(text):
+    """Keep complete, balanced lines together; refuse an indivisible oversized block."""
+    parts, current, pending = [], [], []
+    for line in text.splitlines():
+        pending.append(line)
+        segment = "\n".join(pending)
+        if any(segment.count("<" + tag + ">") != segment.count("</" + tag + ">")
+               for tag in ("b", "i", "code", "pre")) or segment.count("<a ") != segment.count("</a>") or segment.count("<blockquote") != segment.count("</blockquote>"):
+            continue
+        if len(_plain_text(segment).encode("utf-16-le")) > 8192:
+            return []
+        if current and len(_plain_text("\n".join(current + [segment])).encode("utf-16-le")) > 8192:
+            parts.append("\n".join(current).strip())
+            current = []
+        current.append(segment)
+        pending = []
+    if pending:
+        return []
+    if current:
+        parts.append("\n".join(current).strip())
+    return [editorial.compact_report(part) for part in parts if part]
+
+
 def _thread_error(exc: Exception) -> bool:
     text = str(exc).lower()
     return any(
@@ -120,7 +150,7 @@ async def send_text(
         logger.error("send_text error: %s", exc)
         try:
             await bot.send_message(
-                chat_id=cid, text=_plain_text(text),
+                chat_id=cid, text=_fallback_text(text),
                 disable_web_page_preview=True, **kwargs,
             )
             return True
@@ -234,7 +264,7 @@ async def send_photo_text_detailed(
         except Exception:
             try:
                 await bot.send_message(
-                    chat_id=cid, text=_plain_text(caption),
+                    chat_id=cid, text=_fallback_text(caption),
                     disable_web_page_preview=True, **kwargs,
                 )
                 return True, f"HTML/photo failed; plain-text fallback succeeded: {error_text}"
@@ -259,9 +289,14 @@ async def send_two_messages(
             chunks[-1] += "\n\n" + block
         else:
             chunks.append(block)
-    # A single-story edition can often stay entirely on its photo.
-    if compact and len(chunks) == 1 and chunks[0].startswith("<b>01</b>  ") and "\n\n" not in chunks[0]:
-        combined = caption1 + "\n" + editorial.compact_digest(chunks[0])
+    # Count the actual rendered caption, including attribution and extras.
+    if compact and len(chunks) == 1 and chunks[0].strip():
+        compact_body = editorial.compact_digest(chunks[0])
+        if chunks[0].startswith("<b>01</b>  ") and "\n\n" not in chunks[0]:
+            caption1 = caption1.replace("<b>01 / ", "<b>", 1).replace("к новости 01", "к новости")
+            chunks[0] = compact_body.replace("<blockquote expandable><b>01</b>  ", "<blockquote expandable>", 1)
+            compact_body = chunks[0]
+        combined = caption1 + "\n" + compact_body
         if len(_plain_text(combined).encode("utf-16-le")) <= 2048:
             caption1 = combined
             chunks.clear()

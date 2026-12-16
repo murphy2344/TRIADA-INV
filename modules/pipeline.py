@@ -75,7 +75,9 @@ async def _get_media(
     analysis.pop("_editorial_media_note", None)
     analysis.pop("_visual", None)
     ticker = analysis.get("ticker")
-    if analysis.get("needs_chart") and ticker:
+    url = rss_image or analysis.get("_rss_image")
+    prefer_photo = analysis.get("ai_category") in {"geopolitics", "central_bank", "corporate"}
+    if analysis.get("needs_chart") and ticker and not prefer_photo:
         try:
             image = await asyncio.wait_for(asyncio.to_thread(news_visual.chart, ticker), timeout=7)
             if image:
@@ -85,7 +87,6 @@ async def _get_media(
         except Exception as exc:
             logger.warning("Editorial chart unavailable: %s", type(exc).__name__)
 
-    url = rss_image or analysis.get("_rss_image")
     if isinstance(url, str) and url.startswith("https://"):
         try:
             image = await asyncio.wait_for(telegram_sender._download_remote_image(url), timeout=5)
@@ -94,6 +95,11 @@ async def _get_media(
             return image
         except Exception as exc:
             logger.info("Editorial photo unavailable: %s", type(exc).__name__)
+    if post_category == "urgent":
+        image = await _edition_cover("BREAKING", datetime.now(MSK), [analysis])
+        if image:
+            analysis["_visual"] = "cover"
+            return image
     return None
 
 
@@ -197,11 +203,22 @@ async def _archive_digest(kind, now, body, analyses=(), *, details=None):
 
 
 async def _publish_group_edition(bot, kind, text, destination, *, media=None, analyses=(), details=None):
-    display = editorial.compact_report(text)
+    clean = editorial.report_text(text)
+    if not clean:
+        return False
+    parts = telegram_sender.report_parts(clean)
+    if not parts:
+        logger.error("Unsafe or oversized group report: %s", kind)
+        return False
+    display = parts[0]
     if media is None:
         sent = await telegram_sender.send_text(bot, display, **destination)
     else:
         sent = await telegram_sender.send_photo_text(bot, media, display, **destination)
+    for part in parts[1:]:
+        if not sent:
+            return False
+        sent = await telegram_sender.send_text(bot, part, **destination)
     if sent:
         await _archive_digest(kind, datetime.now(MSK), text, analyses, details=details)
     return sent
@@ -512,12 +529,14 @@ async def _run_edition(bot, kind, admin_id=None):
         except Exception:
             logger.exception("Evening leaders unavailable")
 
+    if kind in ("WEEKLY", "MONTHLY"):
+        extra = editorial.recap_context(analyses)
     if not analyses and not extra:
         return 0
     if kind != "HOURLY":
         period = f"{start:%d.%m %H:%M} – {end:%d.%m %H:%M} МСК"
         body = f"<i>Подборка из архива · {period}</i>\n\n{body}" if analyses else ""
-    body = "\n\n".join(filter(None, (body, extra)))
+    body = "\n\n".join(filter(None, (body, editorial.report_text(extra))))
     photo, header = await _edition_media(kind, now, analyses, header)
     display = body
     if analyses:
@@ -560,6 +579,27 @@ async def run_monthly(bot, admin_id: str = None):
     return await _run_edition(bot, "MONTHLY", admin_id)
 
 
+async def _previous_close(exchange, opening):
+    from modules import exchange_sessions, market_snapshot
+    try:
+        symbol = exchange["symbol"]
+        day = await asyncio.to_thread(exchange_sessions.last_completed_session, exchange["code"], opening)
+        row = await asyncio.wait_for(market_snapshot._fetch_ticker_data(symbol), timeout=5)
+        if not day or not row or row.get("symbol") != symbol:
+            return ""
+        if row["date"] == day:
+            value = row["price"]
+        elif row["previous_date"] == day:
+            value = row["prev_close"]
+        else:
+            return ""
+        if value > 0:
+            return f"Закрытие {day} · {value:,.2f} п."
+    except Exception as exc:
+        logger.info("Opening context unavailable: %s", type(exc).__name__)
+    return ""
+
+
 async def run_exchange_openings(bot, now=None):
     """Announce a regular opening once using the Mini App trading calendar."""
     from datetime import timedelta, timezone
@@ -577,9 +617,14 @@ async def run_exchange_openings(bot, now=None):
             if await storage.get_meta(key) == session["open"]:
                 continue
             text = formatter.fmt_exchange_open(exchange["name"], exchange["symbol"], opening.astimezone(MSK))
+            close = await _previous_close(exchange, opening) if session.get("close") else ""
+            if close:
+                text += "\n" + close + "\n<i>Yahoo Finance · предыдущая сессия</i>"
             sent = await _publish_group_edition(
                 bot, "EXCHANGE_OPEN", text, _topic_kwargs_for_key("markets"),
-                media="assets/stubs/exchange.jpg", analyses=[{"ticker": exchange["symbol"]}],
+                media=await _edition_cover("EXCHANGE_OPEN", opening.astimezone(MSK), [{
+                    "title": exchange["name"], "ticker": exchange["symbol"], "_source": close,
+                }]), analyses=[{"ticker": exchange["symbol"]}],
             )
             if sent:
                 await storage.set_meta(key, session["open"])
@@ -777,7 +822,6 @@ async def run_technical_alerts(bot, admin_id: str = None) -> int:
             for s in signals:
                 if not await storage.was_alerted_recently(ticker, s["type"]):
                     new_signals.append(s)
-                    await storage.mark_alerted(ticker, s["type"])
             if not new_signals:
                 continue
 
@@ -789,6 +833,8 @@ async def run_technical_alerts(bot, admin_id: str = None) -> int:
                 analyses=[{"ticker": ticker}],
             )
             if ok:
+                for signal in new_signals:
+                    await storage.mark_alerted(ticker, signal["type"])
                 await storage.increment_stats()
                 posted += 1
         except Exception as e:

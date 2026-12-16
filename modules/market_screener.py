@@ -10,7 +10,7 @@ import asyncio
 import math
 from html import escape
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from modules import charting
@@ -199,13 +199,14 @@ async def scan_top_movers() -> dict[str, list[dict[str, Any]]]:
 def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict[str, Any]) -> str:
     """Format screener results into readable message."""
 
-    lines = [f"🔍 <b>SCREENER: {scan_type.upper()}</b>\n"]
+    names = {"breakouts": "ПРОБОИ НА ОБЪЁМЕ", "unusual_volume": "НЕОБЫЧНЫЙ ОБЪЁМ",
+             "rsi": "ИНДЕКС ОТНОСИТЕЛЬНОЙ СИЛЫ"}
+    lines = [f"<b>{names.get(scan_type, 'СКРИНЕР РЫНКА')}</b>\n"]
 
     if scan_type == "breakouts":
         if not results:
             lines.append("Нет пробоев с высоким объемом.")
         else:
-            lines.append("<b>📈 BREAKOUTS (пробой + объем):</b>\n")
             for i, data in enumerate(results[:5], 1):
                 lines.append(
                     f"{i}. <b>{data['symbol']}</b> @ ${data['price']:.2f} "
@@ -218,7 +219,6 @@ def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict
         if not results:
             lines.append("Нет аномального объема.")
         else:
-            lines.append("<b>💥 UNUSUAL VOLUME:</b>\n")
             for i, data in enumerate(results[:5], 1):
                 lines.append(
                     f"{i}. <b>{data['symbol']}</b> @ ${data['price']:.2f} "
@@ -231,7 +231,7 @@ def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict
         overbought = results.get("overbought", [])
 
         if oversold:
-            lines.append("<b>📉 OVERSOLD (RSI < 30):</b>\n")
+            lines.append("<b>Перепроданность · RSI &lt; 30</b>\n")
             for data in oversold:
                 lines.append(
                     f"• <b>{data['symbol']}</b>: RSI {data['rsi']:.1f} "
@@ -240,7 +240,7 @@ def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict
             lines.append("")
 
         if overbought:
-            lines.append("<b>📈 OVERBOUGHT (RSI > 70):</b>\n")
+            lines.append("<b>Перекупленность · RSI &gt; 70</b>\n")
             for data in overbought:
                 lines.append(
                     f"• <b>{data['symbol']}</b>: RSI {data['rsi']:.1f} "
@@ -260,7 +260,7 @@ def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict
         return ("<b>Лидеры выборки · USD</b>\n\n" + "\n\n".join(blocks)
                 + "\n\n<i>Yahoo Finance · акции, ETF и криптовалюты · к предыдущему дневному значению.</i>")
 
-    timestamp = datetime.now().strftime("%d.%m.%Y %H:%M UTC")
+    timestamp = datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
     lines.append(f"\n<i>Обновлено: {timestamp}</i>")
 
     return "".join(lines)
