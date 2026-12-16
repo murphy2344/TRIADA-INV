@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import AsyncMock, patch
-from modules import editorial, pipeline, telegram_sender
+from modules import editorial, formatter, pipeline, telegram_sender
 
 
 class CompactPosts(unittest.IsolatedAsyncioTestCase):
@@ -125,3 +125,16 @@ class CompactPosts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caption.count("Событие 1"), 1)
         self.assertIn("TEST\n<blockquote expandable>", caption)
         self.assertIn(">01</a>", caption.split("</blockquote>")[1])
+
+    def test_bold_sections_without_brand_prefix(self):
+        news = editorial.breaking(dict(self.items[0], ai_category="earnings"), "Издание", "")
+        self.assertEqual(news.splitlines()[0], "<b>ОТЧЁТНОСТЬ</b> · Средняя значимость")
+        headers = [
+            (formatter.fmt_hourly_header(), "РЫНКИ ЗА ЧАС"),
+            (formatter.fmt_morning(self.items, "16.12")[0], "УТРО"),
+            (formatter.fmt_evening(self.items, "16.12")[0], "ИТОГИ ДНЯ"),
+            (formatter.fmt_weekly(self.items)[0], "НЕДЕЛЯ НА РЫНКАХ"),
+            (formatter.fmt_monthly(self.items)[0], "МЕСЯЦ НА РЫНКАХ"),
+        ]
+        for heading, section in headers:
+            self.assertEqual(heading.split(" · ")[0], f"<b>{section}</b>")

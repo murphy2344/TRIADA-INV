@@ -257,7 +257,7 @@ def format_screener_results(scan_type: str, results: list[dict[str, Any]] | dict
                 blocks.append(f"<b>{title}</b>\n" + "\n".join(lines))
         if not blocks:
             return ""
-        return ("TRIADA / <b>Лидеры выборки · USD</b>\n\n" + "\n\n".join(blocks)
+        return ("<b>Лидеры выборки · USD</b>\n\n" + "\n\n".join(blocks)
                 + "\n\n<i>Yahoo Finance · акции, ETF и криптовалюты · к предыдущему дневному значению.</i>")
 
     timestamp = datetime.now().strftime("%d.%m.%Y %H:%M UTC")

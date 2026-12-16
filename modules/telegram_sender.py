@@ -165,7 +165,7 @@ async def send_photo_text_detailed(
         # attach controls to the photo and send the full HTML text separately.
         split_caption = is_photo and len(_plain_text(caption).encode("utf-16-le")) > 2048
         photo_caption = "" if split_caption else caption
-        if split_caption and caption.startswith("TRIADA / "):
+        if split_caption:
             head, quote, tail = caption.partition("\n<blockquote expandable>")
             if quote and len(_plain_text(head).encode("utf-16-le")) <= 2048:
                 photo_caption = head

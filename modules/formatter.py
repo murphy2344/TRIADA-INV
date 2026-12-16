@@ -89,7 +89,7 @@ def fmt_hourly_header(now: datetime = None) -> str:
     now = now or datetime.now(MSK)
     end = now.replace(minute=0, second=0, microsecond=0)
     start = end - timedelta(hours=1)
-    return f"TRIADA / РЫНКИ ЗА ЧАС · {start:%H:%M}–{end:%H:%M} МСК"
+    return f"<b>РЫНКИ ЗА ЧАС</b> · {start:%H:%M}–{end:%H:%M} МСК"
 
 
 def fmt_hourly_body(analyses: list) -> str:
@@ -97,17 +97,17 @@ def fmt_hourly_body(analyses: list) -> str:
 
 
 def fmt_morning(analyses: list, date_str: str, fng: str = "") -> tuple[str, str]:
-    header = f"TRIADA / УТРО · {_e(date_str)} · МСК"
+    header = f"<b>УТРО</b> · {_e(date_str)} · МСК"
     return header + (f"\n\nКрипторынок · страх и жадность\n{_e(fng)}" if fng else ""), editorial.digest(analyses)
 
 
 def fmt_evening(analyses: list, date_str: str, fng: str = "") -> tuple[str, str]:
-    header = f"TRIADA / ИТОГИ ДНЯ · {_e(date_str)} · МСК"
+    header = f"<b>ИТОГИ ДНЯ</b> · {_e(date_str)} · МСК"
     return header, editorial.digest(analyses)
 
 
 def fmt_weekly(analyses: list, fng: str = "", accuracy: dict | None = None) -> tuple[str, str]:
-    header = "TRIADA / НЕДЕЛЯ НА РЫНКАХ"
+    header = "<b>НЕДЕЛЯ НА РЫНКАХ</b>"
     if fng:
         header += f"\n\nКрипторынок · страх и жадность\n{_e(fng)}"
     body = editorial.digest(analyses, 5)
@@ -152,7 +152,7 @@ def fmt_leaders(all_periods: dict) -> tuple[str, str]:
 
 
 def fmt_monthly(analyses: list) -> tuple[str, str]:
-    return "TRIADA / МЕСЯЦ НА РЫНКАХ", editorial.digest(analyses, 5)
+    return "<b>МЕСЯЦ НА РЫНКАХ</b>", editorial.digest(analyses, 5)
 
 
 def fmt_technical_alert(ticker: str, signals: list) -> str:
