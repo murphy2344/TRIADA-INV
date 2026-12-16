@@ -149,7 +149,11 @@ async def send_photo_text_detailed(
     cid = chat_id or _default_chat_id()
     kwargs = {"message_thread_id": message_thread_id} if message_thread_id is not None else {}
 
+    photo_sent = False
+    followup = caption
+
     async def send_once():
+        nonlocal photo_sent, followup
         is_photo = (
             isinstance(media, bytes)
             or (isinstance(media, str) and media.startswith("http"))
@@ -161,6 +165,11 @@ async def send_photo_text_detailed(
         # attach controls to the photo and send the full HTML text separately.
         split_caption = is_photo and len(_plain_text(caption).encode("utf-16-le")) > 2048
         photo_caption = "" if split_caption else caption
+        if split_caption and caption.startswith("TRIADA / "):
+            head, quote, tail = caption.partition("\n<blockquote expandable>")
+            if quote and len(_plain_text(head).encode("utf-16-le")) <= 2048:
+                photo_caption = head
+                followup = quote.lstrip() + tail
 
         if isinstance(media, bytes):
             await bot.send_photo(chat_id=cid, photo=media, caption=photo_caption,
@@ -185,8 +194,9 @@ async def send_photo_text_detailed(
                                    reply_markup=reply_markup, disable_web_page_preview=True, **kwargs)
 
         if split_caption:
+            photo_sent = True
             await bot.send_message(
-                chat_id=cid, text=caption, parse_mode=ParseMode.HTML, disable_web_page_preview=True, **kwargs,
+                chat_id=cid, text=followup, parse_mode=ParseMode.HTML, disable_web_page_preview=True, **kwargs,
             )
 
     try:
@@ -194,6 +204,11 @@ async def send_photo_text_detailed(
         return True, ""
     except Exception as exc:
         error_text = f"{type(exc).__name__}: {exc}"
+        if photo_sent:
+            # Never upload the photo a second time when only the analysis failed.
+            if await send_text(bot, followup, cid, message_thread_id, topic_key):
+                return True, "analysis recovered"
+            return False, f"analysis delivery failed: {error_text}"
         if message_thread_id is not None and _thread_error(exc):
             new_id = await _recover_forum_topic(bot, cid, topic_key, message_thread_id)
             if new_id is None:
@@ -244,6 +259,12 @@ async def send_two_messages(
             chunks[-1] += "\n\n" + block
         else:
             chunks.append(block)
+    # A single-story edition can often stay entirely on its photo.
+    if compact and len(chunks) == 1 and chunks[0].startswith("<b>01</b>  ") and "\n\n" not in chunks[0]:
+        combined = caption1 + "\n" + editorial.compact_digest(chunks[0])
+        if len(_plain_text(combined).encode("utf-16-le")) <= 2048:
+            caption1 = combined
+            chunks.clear()
     sent, detail = await send_photo_text_detailed(
         bot, media, caption1, chat_id, message_thread_id, topic_key)
     if not sent:

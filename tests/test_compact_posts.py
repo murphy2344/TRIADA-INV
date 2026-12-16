@@ -17,7 +17,9 @@ class CompactPosts(unittest.IsolatedAsyncioTestCase):
             quote, footer = rest.split("</blockquote>")
             self.assertIn("Событие 1", head)
             self.assertIn("частично", head)
-            for value in ("Суть материала", "Влияние на спрос", "Динамика спроса", "TEST", scenario):
+            self.assertIn("TEST", head)
+            self.assertNotIn("TEST", quote)
+            for value in ("Суть материала", "Влияние на спрос", "Динамика спроса", scenario):
                 self.assertIn(value, quote)
             self.assertIn(">Издание</a>", footer)
 
@@ -44,8 +46,13 @@ class CompactPosts(unittest.IsolatedAsyncioTestCase):
                 for item in self.items:
                     item.update(_news_id=item["title"], _raw_title=item["title"])
                 self.assertEqual(await pipeline._run_edition(bot, kind), 1)
+            caption = bot.send_photo.await_args.kwargs["caption"]
+            self.assertIn("<b>01 / Событие 1</b>\nTEST", caption)
             bot.send_message.assert_awaited_once()
             text = bot.send_message.await_args.kwargs["text"]
+            self.assertNotIn("Событие 1", text)
+            self.assertIn(">01</a>", text)
+            self.assertIn("Событие 1", archive.await_args.args[2])
             self.assertEqual(text.count("<blockquote expandable>"), 1)
             quote, footer = text.split("</blockquote>")
             self.assertEqual(quote.count("Суть материала"), count)
@@ -70,3 +77,51 @@ class CompactPosts(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(compact.startswith("<b>Отчёт</b>\n<blockquote expandable>"))
         self.assertNotIn("<code>", compact)
         self.assertEqual(editorial.compact_report(compact), compact)
+
+    def test_lead_warning_and_currency_pair_stay_visible(self):
+        story = dict(self.items[0], ticker="EURUSD=X", affected_assets=["EUR/USD"], source_reliability="rumor")
+        body = editorial.digest([story])
+        header = "Обзор\n\n<i>График к новости 01</i>"
+        caption, details = editorial.digest_display(header, body, story)
+        self.assertIn("EUR/USD\n<i>Не подтверждено.</i>", caption)
+        self.assertEqual(caption.count("EUR/USD"), 1)
+        self.assertTrue(caption.endswith("График к новости 01</i>"))
+        self.assertIn("Суть материала", details)
+        self.assertEqual(story["ticker"], "EURUSD=X")
+        huge = "🟠" * 510
+        self.assertEqual(editorial.digest_display(huge, body, story), (huge, body))
+
+    async def test_long_news_moves_only_details_and_recovers_without_second_photo(self):
+        story = dict(self.items[0], summary="подробности " * 50, scenario="сценарий " * 50,
+                     impact_text="влияние " * 50, _editorial_media_note="На графике показана динамика.")
+        caption = editorial.breaking(story, "Издание", "https://example.org")
+        bot = AsyncMock()
+        bot.send_message.side_effect = [RuntimeError("failed"), None]
+        ok, _ = await telegram_sender.send_photo_text_detailed(bot, b"photo", caption, "1", 42)
+        self.assertTrue(ok)
+        bot.send_photo.assert_awaited_once()
+        head = bot.send_photo.await_args.kwargs["caption"]
+        self.assertIn("<b>Событие 1</b>\nTEST", head)
+        for call in bot.send_message.await_args_list:
+            self.assertEqual(call.kwargs["message_thread_id"], 42)
+            self.assertEqual(head + "\n" + call.kwargs["text"], caption)
+        bot = AsyncMock()
+        bot.send_photo.side_effect = RuntimeError("rejected")
+        ok, _ = await telegram_sender.send_photo_text_detailed(bot, b"photo", caption, "1", 42)
+        self.assertTrue(ok)
+        text = bot.send_message.await_args.kwargs["text"]
+        self.assertIn(head, text)
+        self.assertIn("<blockquote expandable>", text)
+        self.assertNotIn("На графике", text)
+        self.assertIn(">Издание</a>", text)
+
+    async def test_short_hourly_story_is_one_photo_with_source(self):
+        story = self.items[0]
+        header, body = editorial.digest_display("Обзор", editorial.digest([story]), story)
+        bot = AsyncMock()
+        self.assertTrue(await telegram_sender.send_two_messages(bot, b"photo", header, body, "1", compact=True))
+        bot.send_message.assert_not_awaited()
+        caption = bot.send_photo.await_args.kwargs["caption"]
+        self.assertEqual(caption.count("Событие 1"), 1)
+        self.assertIn("TEST\n<blockquote expandable>", caption)
+        self.assertIn(">01</a>", caption.split("</blockquote>")[1])

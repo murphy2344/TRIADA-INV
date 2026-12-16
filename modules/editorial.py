@@ -54,8 +54,14 @@ def _assets(analysis):
     values = [analysis.get("ticker"), *assets]
     unique = {}
     for value in values:
-        if isinstance(value, str) and value.strip() and value.lower() not in ("none", "null", "n/a"):
-            unique.setdefault(value.strip().casefold(), _e(value, 32))
+        if not isinstance(value, str):
+            continue
+        value = value.strip()
+        if not value or value.lower() in ("none", "null", "n/a"):
+            continue
+        # Human-readable currency pairs only. Keep the provider ID for charts.
+        value = re.sub(r"^([A-Z]{3})([A-Z]{3})=X$", r"\1/\2", value)
+        unique.setdefault(value.casefold(), _e(value, 32))
     return " · ".join(list(unique.values())[:4])
 
 
@@ -92,7 +98,7 @@ def compact_digest(chunk):
     links = []
     parts = []
     for block in chunk.split("\n\n"):
-        story = re.match(r"<b>([0-9]{2}) / ", block)
+        story = re.match(r"<b>([0-9]{2})(?: / |</b>  )", block)
         if story:
             def move_link(match):
                 links.append(f'<a href="{match[1]}">{story[1]}</a>')
@@ -118,6 +124,9 @@ def breaking(analysis, source, url):
         blocks.insert(2, "<i>Сообщение не подтверждено.</i>")
     elif analysis.get("source_reliability") == "partial":
         blocks.insert(2, "<i>Сведения подтверждены частично.</i>")
+    assets = _assets(analysis)
+    if assets:
+        blocks.insert(2, assets)
     details = []
     if summary and summary.rstrip(".") != title.rstrip("."):
         details.append(summary)
@@ -127,9 +136,6 @@ def breaking(analysis, source, url):
     watch = _watch(analysis)
     if watch:
         details.append(f"<b>За чем следить</b>\n{watch}")
-    assets = _assets(analysis)
-    if assets:
-        details.append(f"<b>В фокусе</b>  {assets}")
     scenario = _e(analysis.get("scenario"), 350)
     risk = _e(analysis.get("risk"), 240)
     critic = analysis.get("_critic")
@@ -155,6 +161,29 @@ def breaking(analysis, source, url):
     return "\n".join(blocks)
 
 
+def _digest_head(analysis, index):
+    title = _e(analysis.get("headline_ru") or analysis.get("title"), 130)
+    warning = {"rumor": "Не подтверждено.", "partial": "Сведения подтверждены частично."}.get(
+        analysis.get("source_reliability"))
+    return "\n".join(filter(None, (f"<b>{index:02d} / {title or 'Рыночное событие'}</b>",
+                                   _assets(analysis), f"<i>{warning}</i>" if warning else "")))
+
+
+def digest_display(header, body, lead):
+    """Move the first story heading to the visual, leaving the archive intact."""
+    heading = _digest_head(lead, 1)
+    before, found, after = body.partition(heading + "\n")
+    if not found or (before and not before.endswith("\n\n")):
+        return header, body
+    # Keep attribution to the image below the lead, even for a photo fallback.
+    top, sep, note = header.partition("\n\n<i>")
+    caption = top + "\n" + heading + sep + note
+    visible = html.unescape(re.sub(r"<[^>]*>", "", caption))
+    if len(visible.encode("utf-16-le")) > 2048:
+        return header, body
+    return caption, before + "<b>01</b>  " + after
+
+
 def digest(analyses, limit=4):
     blocks = []
     # Keep messages below Telegram's 4096 visible-character limit even on
@@ -163,13 +192,9 @@ def digest(analyses, limit=4):
         title = _e(analysis.get("headline_ru") or analysis.get("title"), 130)
         summary = _e(analysis.get("summary_ru") or analysis.get("summary"), 180)
         impact = _e(analysis.get("impact_text"), 150)
-        lines = [f"<b>{index:02d} / {title or 'Рыночное событие'}</b>", summary]
-        if summary.rstrip(".") == title.rstrip("."):
-            lines.pop()
-        if analysis.get("source_reliability") == "rumor":
-            lines.append("<i>Не подтверждено.</i>")
-        elif analysis.get("source_reliability") == "partial":
-            lines.append("<i>Сведения подтверждены частично.</i>")
+        lines = [_digest_head(analysis, index)]
+        if summary.rstrip(".") != title.rstrip("."):
+            lines.append(summary)
         level = {"high": "высокая", "critical": "высокая", "medium": "средняя", "low": "низкая"}.get(analysis.get("impact_level"))
         if level:
             lines.insert(1, f"<i>Значимость · {level}</i>")
@@ -177,9 +202,6 @@ def digest(analyses, limit=4):
             lines.append(f"<b>Влияние · оценка</b>  {impact}")
         if index == 1 and _watch(analysis):
             lines.append(f"<b>За чем следить</b>  {_watch(analysis)}")
-        assets = _assets(analysis)
-        if assets:
-            lines.append(assets)
         published = source_time(analysis.get("_source_at"))
         lines.append(source_link(analysis.get("_source"), analysis.get("_url")) +
                      (f" · {published}" if published else ""))

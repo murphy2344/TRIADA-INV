@@ -519,8 +519,11 @@ async def _run_edition(bot, kind, admin_id=None):
         body = f"<i>Подборка из архива · {period}</i>\n\n{body}" if analyses else ""
     body = "\n\n".join(filter(None, (body, extra)))
     photo, header = await _edition_media(kind, now, analyses, header)
+    display = body
+    if analyses:
+        header, display = editorial.digest_display(header, body, analyses[0])
     if not await telegram_sender.send_two_messages(
-            bot, photo, header, body, compact=True, **_topic_kwargs_for_analyses(analyses)):
+            bot, photo, header, display, compact=True, **_topic_kwargs_for_analyses(analyses)):
         if admin_id:
             await telegram_sender.notify_admin(bot, admin_id, f"Не удалось отправить выпуск {kind}.")
         return 0
