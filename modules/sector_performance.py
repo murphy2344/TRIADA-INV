@@ -83,75 +83,28 @@ async def fetch_all_sectors() -> list[dict[str, Any]]:
 
 
 def format_sector_performance(sectors: list[dict[str, Any]]) -> str:
-    """Format sector performance into readable message."""
-    from datetime import datetime
+    from math import isfinite
 
-    if not sectors:
+    labels = dict(zip(("XLK", "XLF", "XLE", "XLV", "XLI", "XLP", "XLY", "XLU", "XLRE", "XLC", "XLB"),
+                      ("Технологии", "Финансы", "Энергетика", "Здравоохранение", "Промышленность",
+                       "Товары первой необходимости", "Потребительский сектор", "Коммунальные услуги",
+                       "Недвижимость", "Связь", "Материалы")))
+    rows = [s for s in sectors if s.get("symbol") in labels and s.get("observed_at")
+            and isinstance(s.get("change_pct"), (int, float)) and isfinite(s["change_pct"])]
+    if not rows:
         return ""
-
-    timestamp = datetime.now().strftime("%d.%m.%Y %H:%M UTC")
-
-    lines = [
-        f"📊 <b>SECTOR PERFORMANCE</b> — {timestamp}\n",
-        "<b>Сегодня:</b>\n"
-    ]
-
-    for sector in sectors:
-        change = sector["change_pct"]
-
-        # Emoji based on performance
-        if change >= 1.5:
-            emoji = "🚀"
-        elif change >= 0.5:
-            emoji = "🟢"
-        elif change >= 0:
-            emoji = "⬆️"
-        elif change >= -0.5:
-            emoji = "⬇️"
-        elif change >= -1.5:
-            emoji = "🔴"
-        else:
-            emoji = "💥"
-
-        week_str = ""
-        if sector.get("week_change_pct") is not None:
-            week_change = sector["week_change_pct"]
-            week_str = f" | Неделя: {week_change:+.1f}%"
-
-        lines.append(
-            f"{emoji} <b>{sector['name']}</b> ({sector['symbol']}): "
-            f"{change:+.2f}%{week_str}"
-        )
-
-    # Add market rotation insight
-    lines.append("\n<b>🔄 Ротация секторов:</b>")
-
-    top_3 = sectors[:3]
-    bottom_3 = sectors[-3:]
-
-    if top_3:
-        top_names = ", ".join([s['name'] for s in top_3])
-        lines.append(f"💪 Сильные: {top_names}")
-
-    if bottom_3:
-        bottom_names = ", ".join([s['name'] for s in bottom_3])
-        lines.append(f"📉 Слабые: {bottom_names}")
-
-    # Risk-on vs Risk-off analysis
-    lines.append("\n<b>📈 Настроение:</b>")
-
-    # Calculate average for cyclical vs defensive
-    cyclical = ["XLY", "XLF", "XLI", "XLK", "XLE"]  # Cyclical sectors
-    defensive = ["XLP", "XLU", "XLV"]  # Defensive sectors
-
-    cyclical_avg = sum([s["change_pct"] for s in sectors if s["symbol"] in cyclical]) / len(cyclical)
-    defensive_avg = sum([s["change_pct"] for s in sectors if s["symbol"] in defensive]) / len(defensive)
-
-    if cyclical_avg > defensive_avg + 0.3:
-        lines.append("🟢 <b>Risk-ON</b> — циклические секторы растут")
-    elif defensive_avg > cyclical_avg + 0.3:
-        lines.append("🔴 <b>Risk-OFF</b> — защитные секторы растут")
-    else:
-        lines.append("😐 <b>Смешанное</b> настроение рынка")
-
+    day = max(s["observed_at"] for s in rows)
+    current = {s["symbol"]: s for s in rows if s["observed_at"] == day}
+    lines = [f"<b>СЕКТОРЫ США</b> · {day}", "ETF · за день / за пять сессий"]
+    for symbol, row in sorted(current.items(), key=lambda pair: -pair[1]["change_pct"]):
+        week = row.get("week_change_pct")
+        weekly = f" / {week:+.2f}%" if week is not None and isfinite(week) else " / н.д."
+        lines.append(f"{labels[symbol]} ({symbol})  {row['change_pct']:+.2f}%{weekly}")
+    cyclical = ("XLY", "XLF", "XLI", "XLK", "XLE")
+    defensive = ("XLP", "XLU", "XLV")
+    if all(t in current for t in cyclical + defensive):
+        def mean(group):
+            return sum(current[t]["change_pct"] for t in group) / len(group)
+        lines.append(f"\nСреднее за день · циклические {mean(cyclical):+.2f}% · защитные {mean(defensive):+.2f}%")
+    lines.append(f"\nYahoo Finance · доступно {len(current)} из {len(labels)} ETF")
     return "\n".join(lines)

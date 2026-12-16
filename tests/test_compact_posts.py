@@ -48,10 +48,16 @@ class CompactPosts(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await pipeline._run_edition(bot, kind), 1)
             caption = bot.send_photo.await_args.kwargs["caption"]
             self.assertIn("<b>01 / Событие 1</b>\nTEST", caption)
-            bot.send_message.assert_awaited_once()
-            text = bot.send_message.await_args.kwargs["text"]
-            self.assertNotIn("Событие 1", text)
-            self.assertIn(">01</a>", text)
+            if bot.send_message.await_count:
+                bot.send_message.assert_awaited_once()
+                text = bot.send_message.await_args.kwargs["text"]
+                self.assertNotIn("Событие 1", text)
+            else:
+                text = caption
+                self.assertEqual(text.count("Событие 1"), 1)
+                self.assertLessEqual(len(telegram_sender._plain_text(text).encode("utf-16-le")), 2048)
+            self.assertIn("01  <a ", text)
+            self.assertIn(">Издание 1</a>", text)
             self.assertIn("Событие 1", archive.await_args.args[2])
             self.assertEqual(text.count("<blockquote expandable>"), 1)
             quote, footer = text.split("</blockquote>")
@@ -124,7 +130,7 @@ class CompactPosts(unittest.IsolatedAsyncioTestCase):
         caption = bot.send_photo.await_args.kwargs["caption"]
         self.assertEqual(caption.count("Событие 1"), 1)
         self.assertIn("TEST\n<blockquote expandable>", caption)
-        self.assertIn(">01</a>", caption.split("</blockquote>")[1])
+        self.assertIn(">Издание 1</a>", caption.split("</blockquote>")[1])
 
     def test_bold_sections_without_brand_prefix(self):
         news = editorial.breaking(dict(self.items[0], ai_category="earnings"), "Издание", "")

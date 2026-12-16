@@ -163,6 +163,15 @@ first 150 characters of market_impact_ru. Avoid generic sentiment boilerplate.
 State the next observable data point in scenario_ru only if supported by the input.
 Do not present one issuer's news as a market-wide development without evidence.
 
+Apply three internal checks before returning the single result. Apollo: verify
+facts against the input, preserving dates, currencies and actual versus expected
+values. For earnings distinguish sales, profit, EPS and management guidance.
+Athena: explain how the event affects cash flows, funding, supply or valuation;
+state a conditional scenario, a counter-risk and a distinct next indicator only
+when supported. Hermes: edit in plain Russian, remove repetition, jargon, slogans,
+hashtags and trading imperatives. Never mention these internal roles in the copy.
+If a detail is absent leave the optional field empty. Never invent a proxy asset.
+
 CATEGORIES: macro, earnings, geopolitics, corporate, central_bank, commodity, regulatory, bonds.
 IMPACT: qualitative triage based on documented materiality, breadth of direct exposure,
 and time sensitivity. Use critical, high, medium or low. Do not assign price moves or

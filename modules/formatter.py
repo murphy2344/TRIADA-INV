@@ -1,4 +1,5 @@
 import html
+import math
 from modules import editorial
 from datetime import datetime, timedelta
 import pytz
@@ -76,12 +77,9 @@ def breaking_keyboard(analysis: dict, source_url: str | None, asset_url: str = "
     ticker = analysis.get("ticker")
     rows = []
     if asset_url:
-        rows.append([InlineKeyboardButton(f"Открыть {ticker}", url=asset_url)])
+        rows.append([InlineKeyboardButton(f"Открыть {editorial.asset_label(ticker)}" if ticker else "Открыть актив", url=asset_url)])
     elif ticker:
         rows.append([InlineKeyboardButton("График", callback_data=f"chart_{ticker}")])
-    if source_url and editorial.source_link("Источник", source_url).startswith("<a "):
-        rows.append([InlineKeyboardButton("Источник", url=source_url)])
-    rows.append([InlineKeyboardButton("Track Record", callback_data="status")])
     return InlineKeyboardMarkup(rows) if rows else None
 
 
@@ -168,10 +166,7 @@ def fmt_exchange_open(exchange: str, index: str, now: datetime = None) -> str:
     if not now:
         now = datetime.now(MSK)
     time_str = now.strftime("%H:%M МСК")
-    return (
-        f"Открылась торговая сессия: <b>{_e(exchange)}</b> ({_e(index)}) — {time_str}\n\n"
-        f"#Биржа #Открытие #Рынок"
-    )
+    return f"<b>ОТКРЫТИЕ ТОРГОВ</b> · {time_str}\n<b>{_e(exchange)}</b>\n{_e(index)}"
 
 
 def fmt_econ_calendar_weekly(releases: list) -> str:
@@ -191,89 +186,48 @@ def fmt_earnings_upcoming(items: list) -> str:
     return "<b>СКОРО ОТЧЁТНОСТЬ</b>\n\n" + "\n".join(lines) + "\n\n#Отчетность #Акции #Инвестиции"
 
 
-def fmt_earnings_today(items: list) -> str:
-    """Format earnings happening today with timing (BMO/AMC)."""
+def _number(value):
+    return value if isinstance(value, (float, int)) and math.isfinite(value) else None
+
+
+def _earnings_schedule(items, heading):
     if not items:
         return ""
+    lines = [f"<b>{heading}</b>", "Ожидаемая прибыль на акцию · EPS"]
+    for item in items:
+        estimate = _number(item.get("estimate"))
+        stamp = item.get("date")
+        date = stamp.strftime("%d.%m") if isinstance(stamp, datetime) else ""
+        if isinstance(stamp, datetime) and stamp.utcoffset() is not None:
+            date = stamp.astimezone(MSK).strftime("%d.%m %H:%M МСК")
+        suffix = f" · {estimate:.2f}" if estimate is not None else ""
+        lines.append(f"{date}  <b>{_e(item['ticker'])}</b>{suffix}".strip())
+    return "\n".join(lines) + "\n\n<i>Yahoo Finance · расписание может измениться</i>"
 
-    bmo = [i for i in items if i.get('time') == 'BMO']
-    amc = [i for i in items if i.get('time') == 'AMC']
 
-    lines = ["📅 <b>EARNINGS TODAY</b>\n"]
-
-    if bmo:
-        lines.append("<b>До открытия (BMO):</b>")
-        for i in bmo:
-            est = i.get('estimate')
-            est_str = f" (ожидание: ${est:.2f})" if est else ""
-            lines.append(f"• <b>{_e(i['ticker'])}</b>{est_str}")
-        lines.append("")
-
-    if amc:
-        lines.append("<b>После закрытия (AMC):</b>")
-        for i in amc:
-            est = i.get('estimate')
-            est_str = f" (ожидание: ${est:.2f})" if est else ""
-            lines.append(f"• <b>{_e(i['ticker'])}</b>{est_str}")
-
-    return "\n".join(lines) + "\n\n#Отчетность #Акции"
+def fmt_earnings_today(items: list) -> str:
+    return _earnings_schedule(items, "ОТЧЁТНОСТЬ СЕГОДНЯ")
 
 
 def fmt_earnings_week(items: list) -> str:
-    """Format earnings for the week ahead."""
-    if not items:
-        return ""
-
-    from collections import defaultdict
-    by_day = defaultdict(list)
-
-    for i in items:
-        day_name = i.get('day_name', 'Unknown')
-        by_day[day_name].append(i)
-
-    lines = ["📅 <b>EARNINGS THIS WEEK</b>\n"]
-
-    days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
-    for day in days_order:
-        if day in by_day:
-            lines.append(f"<b>{day}:</b>")
-            for i in by_day[day]:
-                est = i.get('estimate')
-                est_str = f" (${est:.2f})" if est else ""
-                lines.append(f"• <b>{_e(i['ticker'])}</b>{est_str}")
-            lines.append("")
-
-    return "\n".join(lines) + "#Отчетность #Акции"
+    return _earnings_schedule(items, "ОТЧЁТНОСТЬ НА СЕМЬ ДНЕЙ")
 
 
 def fmt_earnings_recent(items: list) -> str:
-    if not items:
-        return ""
     lines = []
-    for i in items:
-        est = i.get("estimate")
-        rep = i.get("reported")
-        surprise = i.get("surprise_pct")
-        beat = i.get("beat")
-
-        est_str = f"{est:.2f}" if est is not None else "н/д"
-        rep_str = f"{rep:.2f}" if rep is not None else "н/д"
-        surprise_str = f" ({'+' if (surprise or 0) >= 0 else ''}{surprise:.1f}%)" if surprise is not None else ""
-
-        # Add emoji based on beat/miss
-        if beat == "beat":
-            emoji = "✅"
-        elif beat == "miss":
-            emoji = "❌"
-        else:
-            emoji = "➖"
-
-        lines.append(
-            f"{emoji} <b>{_e(i['ticker'])}</b>: факт <code>{rep_str}</code> "
-            f"vs прогноз <code>{est_str}</code>{surprise_str}"
-        )
-    return "<b>ОТЧЁТНОСТЬ: ФАКТ ПРОТИВ ПРОГНОЗА</b>\n\n" + "\n".join(lines) + "\n\n#Отчетность #Акции #Инвестиции"
+    for item in items:
+        actual = _number(item.get("reported"))
+        estimate = _number(item.get("estimate"))
+        if actual is None:
+            continue
+        forecast = f" · прогноз {estimate:.2f}" if estimate is not None else ""
+        date = item.get("date")
+        stamp = date.strftime("%d.%m") if isinstance(date, datetime) else ""
+        lines.append(f"<b>{_e(item['ticker'])}</b> {stamp} · факт {actual:.2f}{forecast}")
+    if not lines:
+        return ""
+    return ("<b>ОТЧЁТНОСТЬ</b> · прибыль на акцию (EPS)\n" + "\n".join(lines)
+            + "\n\n<i>Yahoo Finance · прогноз указан при наличии</i>")
 
 
 def fmt_sector_heatmap(changes: dict, sectors_labels: dict) -> str:
@@ -322,16 +276,16 @@ def fmt_track_record_result(results: list) -> str:
                 -raw_change_pct if recommendation == "short" else 0.0
             )
         sign = "+" if change_pct >= 0 else ""
-        ok_icon = "✅" if r["correct"] else "❌"
+        outcome = "Направление совпало" if r["correct"] else "Направление не совпало"
         horizon = int(r.get("horizon_hours") or 24)
         lines.append(
-            f"{ok_icon} <b>{ticker}</b> — {rec} · горизонт {horizon} ч\n"
-            f"Цена входа: <code>{price_at:,.2f}</code> → итог: <code>{price_after:,.2f}</code> "
+            f"<b>{ticker}</b> · {rec} · {outcome} · горизонт {horizon} ч\n"
+            f"Цена при публикации: <code>{price_at:,.2f}</code> → итог: <code>{price_after:,.2f}</code> "
             f"(доходность по направлению: <code>{sign}{change_pct:.2f}%</code>)"
         )
 
     return (
-        "<b>🎯 СВЕРКА РЕЗУЛЬТАТОВ СИГНАЛОВ</b>\n\n"
+        "<b>СВЕРКА РЕЗУЛЬТАТОВ СИГНАЛОВ</b>\n\n"
         + "\n\n".join(lines)
         + "\n\n#ТрекРекорд #Инвестиции"
     )
@@ -347,7 +301,7 @@ def fmt_cot_report(items: list) -> str:
         long_s = item.get("large_spec_long", 0)
         short_s = item.get("large_spec_short", 0)
         netto = long_s - short_s
-        sentiment = "бычий настрой 🟢" if netto > 0 else "медвежий настрой 🔴"
+        sentiment = "перевес длинных позиций" if netto > 0 else "перевес коротких позиций" if netto < 0 else "баланс"
         sign = "+" if netto >= 0 else ""
 
         # Берём короткое имя из названия контракта (до первой запятой/тире)

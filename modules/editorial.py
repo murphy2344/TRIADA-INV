@@ -48,6 +48,23 @@ def source_time(value):
         return ""
 
 
+def asset_label(value):
+    return re.sub(r"^([A-Z]{3})([A-Z]{3})=X$", r"\1/\2", value.strip())
+
+
+def section_name(analysis):
+    return {"earnings": "ОТЧЁТНОСТЬ", "macro": "ЭКОНОМИКА", "central_bank": "СТАВКИ",
+            "corporate": "КОМПАНИИ", "commodity": "СЫРЬЁ", "geopolitics": "ГЕОПОЛИТИКА",
+            "regulatory": "РЕГУЛИРОВАНИЕ", "bonds": "ОБЛИГАЦИИ"}.get(analysis.get("ai_category"), "РЫНКИ")
+
+
+def report_text(text):
+    """Clean legacy decoration only in public reports. Preserve hrefs and numbers."""
+    text = re.sub(r"(?m)^[ \t]*#[\w-]+(?:[ \t]+#[\w-]+)*[ \t]*$", "", text)
+    text = re.sub("[\U0001f300-\U0001faff\u2600-\u27bf\ufe0f]", "", text)
+    return "\n".join(line.strip().replace("<b> ", "<b>") for line in text.splitlines()).strip()
+
+
 def _assets(analysis):
     assets = analysis.get("affected_assets")
     assets = assets if isinstance(assets, list) else []
@@ -60,7 +77,7 @@ def _assets(analysis):
         if not value or value.lower() in ("none", "null", "n/a"):
             continue
         # Human-readable currency pairs only. Keep the provider ID for charts.
-        value = re.sub(r"^([A-Z]{3})([A-Z]{3})=X$", r"\1/\2", value)
+        value = asset_label(value)
         unique.setdefault(value.casefold(), _e(value, 32))
     return " · ".join(list(unique.values())[:4])
 
@@ -88,6 +105,9 @@ def compact_report(text):
     heading, _, body = text.partition("\n")
     if not body.strip() or heading.count("<b>") != heading.count("</b>") or heading.count("<i>") != heading.count("</i>"):
         return text
+    content, sep, footer = body.rpartition("\n\n<i>")
+    if sep and content.strip() and footer.endswith("</i>") and "Yahoo Finance" in footer:
+        return heading + "\n" + _quote(content.strip()) + "\n<i>" + footer
     return heading + "\n" + _quote(body.lstrip("\n"))
 
 
@@ -100,13 +120,20 @@ def compact_digest(chunk):
     for block in chunk.split("\n\n"):
         story = re.match(r"<b>([0-9]{2})(?: / |</b>  )", block)
         if story:
-            def move_link(match):
-                links.append(f'<a href="{match[1]}">{story[1]}</a>')
-                return match[2]
-            block = re.sub(r'<a href="([^"]+)">([^<]+)</a>', move_link, block, count=1)
+            # Only move the attribution line, never an arbitrary inline link.
+            lines = block.splitlines()
+            match = re.fullmatch(r'(<a href="[^"]+">[^<]+</a>)( · [^<]+)?', lines[-1])
+            if match:
+                links.append((story[1], lines.pop()))
+                block = "\n".join(lines)
         parts.append(block)
     body = "\n\n".join(parts)
-    footer = "\nИсточники  " + "  ·  ".join(links) if links else ""
+    footer = ""
+    if links:
+        if len(links) == 1 and len(parts) == 1:
+            footer = "\n" + links[0][1]
+        else:
+            footer = "".join(f"\n{number}  {source}" for number, source in links)
     return _quote(body) + footer
 
 
@@ -116,9 +143,7 @@ def breaking(analysis, source, url):
                  analysis.get("impact_level"), "Значимость не определена")
     title = _e(analysis.get("headline_ru") or analysis.get("title") or analysis.get("subject"), 180)
     summary = _e(analysis.get("summary_ru") or analysis.get("summary"), 520)
-    section = {"earnings": "ОТЧЁТНОСТЬ", "macro": "ЭКОНОМИКА", "central_bank": "СТАВКИ",
-               "corporate": "КОМПАНИИ", "commodity": "СЫРЬЁ", "geopolitics": "ГЕОПОЛИТИКА",
-               "regulatory": "РЕГУЛИРОВАНИЕ", "bonds": "ОБЛИГАЦИИ"}.get(analysis.get("ai_category"), "РЫНКИ")
+    section = section_name(analysis)
     blocks = [f"<b>{section}</b> · {level}", f"<b>{title or 'Рыночное событие'}</b>"]
     if analysis.get("source_reliability") == "rumor":
         blocks.insert(2, "<i>Сообщение не подтверждено.</i>")
@@ -131,11 +156,9 @@ def breaking(analysis, source, url):
     if summary and summary.rstrip(".") != title.rstrip("."):
         details.append(summary)
     impact = _e(analysis.get("impact_text"), 400)
-    if impact:
-        details.append(f"<b>Почему важно</b>\n{impact}")
+    if impact and impact.rstrip(".") not in {summary.rstrip("."), title.rstrip(".")}:
+        details.append(f"<b>Почему важно · оценка</b>\n{impact}")
     watch = _watch(analysis)
-    if watch:
-        details.append(f"<b>За чем следить</b>\n{watch}")
     scenario = _e(analysis.get("scenario"), 350)
     risk = _e(analysis.get("risk"), 240)
     critic = analysis.get("_critic")
@@ -145,10 +168,12 @@ def breaking(analysis, source, url):
     horizon = {"intraday": "Внутри дня", "short": "1–3 дня", "medium": "1–2 недели", "long": "От месяца"}.get(analysis.get("timeframe"))
     if horizon and scenario:
         details.append(f"Горизонт: {horizon}")
-    if risk or scenario:
-        details.append(f"<b>Риск</b>\n{risk or 'Условия реализации не уточнены.'}")
+    if risk and risk not in (scenario, summary, impact):
+        details.append(f"<b>Риск</b>\n{risk}")
     if dissent:
         details.append(f"<b>Альтернативная оценка</b>\n{dissent}")
+    if watch and watch not in (summary, title):
+        details.append(f"<b>За чем следить</b>\n{watch}")
     media_note = _e(analysis.get("_editorial_media_note"), 100)
     if details:
         if media_note:
@@ -182,6 +207,22 @@ def digest_display(header, body, lead):
     if len(visible.encode("utf-16-le")) > 2048:
         return header, body
     return caption, before + "<b>01</b>  " + after
+
+
+def recap_context(analyses):
+    """Describe selected reports only. Never infer market returns from coverage."""
+    from collections import Counter
+    topics = Counter(section_name(row) for row in analyses[:5])
+    lines = []
+    if len(analyses) > 1:
+        lines.append("<b>Темы подборки</b>  " + " · ".join(
+            f"{name.capitalize()} {count}" for name, count in topics.most_common()))
+    for index, row in enumerate(analyses[:5], 1):
+        risk = _e(row.get("risk"), 190)
+        if risk and risk not in [_e(row.get(k), 190) for k in ("summary", "impact_text", "watch")]:
+            lines.append(f"<b>Риск по материалу {index:02d} · оценка на дату публикации</b>\n{risk}")
+            break
+    return "\n".join(lines)
 
 
 def digest(analyses, limit=4):
@@ -252,10 +293,10 @@ def render_chart(data, ticker):
     color = "#7EDCB3" if points[-1] > 0 else "#FF9494" if points[-1] < 0 else muted
     label(58, 46, "РЫНКИ", 24, muted, True)
     label(1142, 46, data.get("source", "Yahoo Finance"), 24, muted, anchor="rt")
-    label(58, 114, ticker[:24], 64, bold=True, width=545)
+    label(58, 114, asset_label(ticker)[:24], 64, bold=True, width=545)
     label(1142, 110, f"{points[-1]:+.2f}%", 69, color, True, "rt", 480)
-    label(58, 207, "Дневные значения", 26, muted)
-    label(1142, 207, "За весь период графика", 26, muted, anchor="rt")
+    label(58, 207, "Дневные значения", 28, muted)
+    label(1142, 207, "Изменение за период", 28, muted, anchor="rt")
     lo, hi = min(points), max(points)
     padding = max((hi - lo) * 0.12, 0.1)
     lo, hi = lo - padding, hi + padding
