@@ -62,6 +62,50 @@ class Resources(unittest.TestCase):
         self.assertLessEqual(len(text.encode("utf-16-le")),8192)
         self.assertTrue(text.endswith("</blockquote>"))
 
+
+    def test_startup_compact_actual_resource_observations(self):
+        issues = {"PostgreSQL": (0, "доступен"), "Upstash Redis": (0, "доступен"),
+                  "Render · веб-сервис": (0, "доступен"), "Telegram · группа": (0, "права администратора"),
+                  "Темы": (0, "проверено 5 из 5"), "Планировщик": (0, "26 из 26"),
+                  "Хранилище": (0, "основная база")}
+        core = [k + " · " + v[1] for k, v in issues.items()]
+        core.append("Сегодня · публикаций 38, ошибок 0")
+        rows = ["База приложения · 57.96 МиБ · лимит н/д",
+                "Память Redis · 0.51 МиБ / 64 МиБ · остаток 63.49 МиБ · 0.7%",
+                "ОЗУ контейнера · 120.68 МиБ / 512 МиБ · остаток 391.32 МиБ · 23.5%",
+                "CPU контейнера · нет данных / 0.15 яд.",
+                "Neon · вычисления · нет данных · лимит н/д",
+                "Neon · трафик · нет данных · лимит н/д"]
+        providers = ["Neon API · доступ не настроен", "Upstash API · доступ не настроен",
+                     "Upstash · лимиты · доступ не настроен", "Render API · доступ не настроен",
+                     "Groq · каталог · доступен", "Gemini · каталог · доступен",
+                     "Нет наблюдений · " + ", ".join(ops.EXTERNAL)]
+        text = ops.render_startup(0, {}, issues, core, rows, providers)
+        self.assertIn("PostgreSQL, Redis, Render — доступны", text)
+        self.assertIn("Telegram · 5 из 5 тем", text)
+        self.assertIn("Планировщик · 26 из 26 задач", text)
+        self.assertIn("Redis · 0.51/64 МиБ · 0.7% · остаток 63.49 МиБ", text)
+        self.assertIn("PostgreSQL · 57.96 МиБ · лимит неизвестен", text)
+        self.assertIn("API управления не настроены: Neon, Upstash, Render", text)
+        self.assertNotIn("CPU контейнера", text)
+        self.assertNotIn("Нет наблюдений", text)
+        self.assertNotIn("<blockquote", text)
+        self.assertLess(len(text.encode("utf-16-le")), 1800)
+
+    def test_startup_reports_real_incident_and_neon_quota(self):
+        problems = {"PostgreSQL": {"level": 2, "detail": "<нет ответа>"},
+                    "Neon · вычисления": {"level": 1, "detail": "90 CU·ч"}}
+        rows = ["Neon · вычисления · 90 CU·ч / 100 CU·ч (бюджет) · остаток 10 CU·ч · 90%",
+                "Neon · трафик · 2 ГиБ / 5 ГиБ (бюджет) · остаток 3 ГиБ · 40%"]
+        msg = ops.render_startup(0, problems, {"Upstash Redis": (0, "доступен"),
+                                 "PostgreSQL": (2, "нет ответа")}, [], rows, [])
+        self.assertIn("Открытых инцидентов: 2", msg)
+        self.assertIn("Redis — доступен", msg)
+        self.assertNotIn("PostgreSQL, Redis", msg)
+        self.assertIn("Критично · PostgreSQL — &lt;нет ответа&gt;", msg)
+        self.assertIn("Neon · вычисления · 90/100 CU·ч (бюджет) · 90% · остаток 10 CU·ч", msg)
+        self.assertNotIn("сбоев нет", msg)
+
     def test_neon_units_and_upstash_month(self):
         rows, issues = [], {}
         data = {"Neon API": (True, {"compute_time_seconds": 32400, "data_transfer_bytes":0}),
@@ -104,15 +148,22 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             self.bot.send_message.assert_awaited_once()
             text = self.bot.send_message.await_args.kwargs["text"]
             self.assertIn("26 из 26", text)
-            self.assertIn("13F / SEC",text)
-            self.assertEqual(text.count("<blockquote expandable>"),1)
-            self.assertNotIn("Ещё строк",text)
+            self.assertNotIn("13F / SEC", text)
+            self.assertNotIn("<blockquote", text)
+            self.assertIn("Система запущена", text)
+            self.assertIn("API управления не настроены: Neon, Upstash, Render", text)
+            self.assertIn("/status — полный отчёт", text)
+            self.assertLess(len(text.encode("utf-16-le")), 1800)
+            self.assertNotIn("Нет наблюдений", text)
             self.assertNotIn("✅", text)
-            self.assertIn("доступ не настроен",text)
             await self.monitor.tick(manual=True)
             self.assertEqual(self.bot.send_message.await_count,2)
             self.assertEqual(self.bot.send_message.await_args.kwargs["chat_id"],"123")
-            self.assertIn("Статус",self.bot.send_message.await_args.kwargs["text"])
+            full = self.bot.send_message.await_args.kwargs["text"]
+            self.assertIn("Статус", full)
+            self.assertIn("13F / SEC", full)
+            self.assertIn("<blockquote expandable>", full)
+            self.assertIn("доступ не настроен", full)
             saved = save.await_args.args[1]
             new = ops.Monitor(self.bot,"123",self.scheduler)
             with patch("modules.storage.get_meta",AsyncMock(return_value=saved)):
