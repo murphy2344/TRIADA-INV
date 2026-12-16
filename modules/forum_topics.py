@@ -27,6 +27,7 @@ TOPIC_NAMES = {
 GENERAL_TOPIC_KEY = "general"
 
 _TOPIC_IDS: dict[str, int] = {}
+VERIFIED: set[int] = set()
 _LOCAL_TOPIC_LOCK = asyncio.Lock()
 REDIS_TOPIC_PREFIX = "triada:forum_topic"
 TOPIC_MAP_PREFIX = "triada:forum_topics"
@@ -170,6 +171,7 @@ async def _probe_topic(bot, group_chat_id: str, thread_id: int) -> bool:
             disable_notification=True,
         )
         if probe:
+            VERIFIED.add(thread_id)
             try:
                 await bot.delete_message(group_chat_id, probe.message_id)
             except Exception as exc:
@@ -186,22 +188,6 @@ async def _probe_topic(bot, group_chat_id: str, thread_id: int) -> bool:
         return True
 
 
-async def _notify_admin_topic_error(bot, name: str) -> None:
-    if not ADMIN_ID:
-        return
-    try:
-        await bot.send_message(
-            chat_id=ADMIN_ID,
-            text=(
-                "❌ Не удалось создать тему форума "
-                f"«{name}». Проверьте, что GROUP_CHAT_ID — это супергруппа, "
-                "в ней включены «Темы», а бот имеет право «Управление темами»."
-            ),
-        )
-    except Exception:
-        logger.exception("Could not notify admin about forum topic failure")
-
-
 async def _create_missing_topics(bot, group_chat_id: str, result: dict[str, int]) -> dict[str, int]:
     for key, name in TOPIC_NAMES.items():
         if key in result:
@@ -214,6 +200,7 @@ async def _create_missing_topics(bot, group_chat_id: str, result: dict[str, int]
             thread_id = int(topic.message_thread_id)
             await _save_topic_id(group_chat_id, key, thread_id)
             result[key] = thread_id
+            VERIFIED.add(thread_id)
             await _save_topic_map(group_chat_id, result)
             logger.info("Forum topic ready: %s=%s", key, thread_id)
         except TelegramError as exc:
@@ -224,7 +211,6 @@ async def _create_missing_topics(bot, group_chat_id: str, result: dict[str, int]
                 # Topic exists but we don't have the ID - will be discovered on next restart if posted to
                 continue
             logger.error("Could not create forum topic %s: %s", key, exc)
-            await _notify_admin_topic_error(bot, name)
         except Exception:
             logger.exception("Unexpected forum topic error for %s", key)
     return result
@@ -244,6 +230,7 @@ async def ensure_topics_exist(bot, group_chat_id) -> dict[str, int]:
         set_topic_ids({})
         return {}
 
+    VERIFIED.clear()
     lock_name = f"forum_topics:{group_chat_id}"
     lock_owner = uuid.uuid4().hex
     redis_locked = False
@@ -320,6 +307,7 @@ async def recreate_topic(bot, group_chat_id, topic_key: str, stale_thread_id: in
                     chat_id=group_chat_id, name=TOPIC_NAMES[topic_key]
                 )
                 new_id = int(topic.message_thread_id)
+                VERIFIED.add(new_id)
                 current[topic_key] = new_id
                 await _save_topic_id(group_chat_id, topic_key, new_id)
                 await _save_topic_map(group_chat_id, current)
@@ -328,7 +316,7 @@ async def recreate_topic(bot, group_chat_id, topic_key: str, stale_thread_id: in
                 return new_id
             except TelegramError as exc:
                 logger.error("Could not recreate forum topic %s: %s", topic_key, exc)
-                await _notify_admin_topic_error(bot, TOPIC_NAMES[topic_key])
+                VERIFIED.discard(stale_thread_id)
                 return None
         finally:
             if redis_locked:

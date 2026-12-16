@@ -1,5 +1,6 @@
 """Bounded independent history feeds for Mini App charts."""
 
+from modules import ops_events
 import re
 import threading
 import time
@@ -59,6 +60,7 @@ def _twelve(ticker, interval):
         "symbol": symbol, "interval": _intervals[interval], "outputsize": 550,
         "apikey": TWELVE_DATA_API_KEY, "adjust": "splits",
     })
+    ops_events.provider("Twelve Data", isinstance(payload, dict) and payload.get("status") != "error")
     if not isinstance(payload, dict) or payload.get("status") == "error":
         return []
     meta = payload.get("meta") or {}
@@ -95,6 +97,7 @@ def _alpha(ticker):
         "apikey": ALPHA_VANTAGE_API_KEY,
     })
     series = payload.get("Time Series (Daily)", {}) if isinstance(payload, dict) else {}
+    ops_events.provider("Alpha Vantage", bool(series))
     rows = [{"datetime": day, "open": row.get("1. open"), "high": row.get("2. high"),
              "low": row.get("3. low"), "close": row.get("4. close"), "volume": row.get("5. volume")}
             for day, row in series.items() if isinstance(row, dict)]

@@ -49,6 +49,8 @@ def _find_latest_13f_accession(cik: str) -> str | None:
         resp.raise_for_status()
         data = resp.json()
 
+        from modules import ops_events
+        ops_events.provider("SEC", True)
         recent = data.get("filings", {}).get("recent", {})
         forms = recent.get("form", [])
         accessions = recent.get("accessionNumber", [])
@@ -58,6 +60,8 @@ def _find_latest_13f_accession(cik: str) -> str | None:
                 return acc  # формат: "0001067983-24-000001"
         return None
     except Exception as e:
+        from modules import ops_events
+        ops_events.provider("SEC", False)
         logger.error(f"13F find accession error (CIK={cik}): {e}")
         return None
 

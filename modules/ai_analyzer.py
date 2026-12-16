@@ -301,6 +301,8 @@ def _usage_log(provider: str, model: str, started: float, usage: dict | None,
     input_tokens = int(usage.get("promptTokenCount") or usage.get("prompt_tokens") or 0)
     output_tokens = int(usage.get("candidatesTokenCount") or usage.get("completion_tokens") or 0)
     total_tokens = int(usage.get("totalTokenCount") or usage.get("total_tokens") or input_tokens + output_tokens)
+    from modules import ops_events
+    ops_events.inference(provider, model, status, error_code, total_tokens)
     cost = None
     prices = GROQ_PRICE_PER_MILLION.get(model) if provider == "Groq" else None
     if prices and (input_tokens or output_tokens):
@@ -484,8 +486,9 @@ def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict 
 
     # Bounded cross-provider chain: Groq 120B -> Gemini Flash -> Gemini Lite
     # -> Groq 20B. No nested SDK retries; cooldowns skip unhealthy models.
+    from modules import ops_events
     attempted = 0
-    for provider, model in _providers():
+    for position, (provider, model) in enumerate(_providers()):
         if _provider_is_cooling_down(provider, model):
             logger.info("AI_PROVIDER_SKIPPED provider=%s model=%s reason=cooldown", provider, model)
             continue
@@ -495,11 +498,14 @@ def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict 
         else:
             result = _analyze_gemini(prompt, category, model)
         if result is not None:
+            ops_events.record("Анализ новостей", 1 if position else 0,
+                              "резервная модель · " + provider if position else "основная модель")
             return result
 
     if queued and not attempted:
         raise AnalysisDeferred
     if attempted:
+        ops_events.record("Анализ новостей", 2, "все попытки завершились ошибкой")
         logger.error("AI_EXHAUSTED category=%s providers_attempted=%s", category, attempted)
     return None
 

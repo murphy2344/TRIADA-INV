@@ -1,4 +1,5 @@
 import io
+from modules import ops_events
 import logging
 import math
 import os
@@ -250,6 +251,7 @@ def _chart_img(ticker: str) -> bytes | None:
                 response.content.startswith(b"\x89PNG\r\n\x1a\n")
                 or response.content.startswith(b"\xff\xd8\xff")
             ):
+                ops_events.provider("Chart-IMG", True)
                 logger.info("Chart-IMG chart OK for %s (%s)", ticker, content_type.split(";", 1)[0])
                 return response.content
 
@@ -260,12 +262,14 @@ def _chart_img(ticker: str) -> bytes | None:
                 logger.warning("Chart-IMG rate limited (HTTP 429); pausing requests for %d seconds",
                                int(_CHART_IMG_RATE_LIMIT_COOLDOWN_SECONDS))
 
+            ops_events.provider("Chart-IMG", False)
             diagnostic = _chart_img_error_detail(response, CHART_IMG_API_KEY)
             logger.warning(
                 "Chart-IMG failed for %s: HTTP %s; %s",
                 ticker, response.status_code, diagnostic,
             )
         except Exception as exc:
+            ops_events.provider("Chart-IMG", False)
             logger.warning("Chart-IMG request error for %s: %s", ticker, type(exc).__name__)
     return None
 
@@ -393,6 +397,7 @@ def _fetch_yfinance_history(
                 for token in ("429", "401", "403", "crumb", "rate limit", "too many requests")
             )
             if rate_limited:
+                ops_events.provider("Yahoo Finance", False)
                 _YFINANCE_COOLDOWN_UNTIL = time.monotonic() + _YFINANCE_RATE_LIMIT_SECONDS
                 _YFINANCE_COOLDOWN_REASON = "rate/auth limit"
                 _YFINANCE_COOLDOWN_LOGGED = False
@@ -411,6 +416,7 @@ def _fetch_yfinance_history(
             yfinance_logger.removeHandler(crumb_capture)
 
         if crumb_capture.rate_limited:
+            ops_events.provider("Yahoo Finance", False)
             _YFINANCE_COOLDOWN_UNTIL = time.monotonic() + _YFINANCE_RATE_LIMIT_SECONDS
             _YFINANCE_COOLDOWN_REASON = "crumb rate limit"
             _YFINANCE_COOLDOWN_LOGGED = False
@@ -428,6 +434,7 @@ def _fetch_yfinance_history(
             )
             return None
 
+        ops_events.provider("Yahoo Finance", True)
         _YFINANCE_SYMBOL_COOLDOWNS.pop(history_key, None)
         _YFINANCE_COOLDOWN_UNTIL = 0.0
         _YFINANCE_COOLDOWN_REASON = ""
@@ -726,7 +733,9 @@ def _fetch_twelve_data_quote(ticker: str):
         response.raise_for_status()
         payload = response.json()
         if not isinstance(payload, dict) or payload.get("status") == "error":
+            ops_events.provider("Twelve Data", False)
             return None
+        ops_events.provider("Twelve Data", True)
         # Do not substitute previous_close: Track Record needs an actual
         # latest/last price, not a stale value from a prior session.
         price = _valid_quote_price(payload.get("close") or payload.get("price"))
@@ -735,6 +744,7 @@ def _fetch_twelve_data_quote(ticker: str):
             return None
         return price, ((price / previous - 1) * 100 if previous is not None else None), _quote_timestamp(payload.get("timestamp"))
     except Exception as exc:
+        ops_events.provider("Twelve Data", False)
         logger.warning("Twelve Data quote fallback failed for %s: %s", ticker, type(exc).__name__)
         return None
 

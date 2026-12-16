@@ -2,6 +2,7 @@
 import math
 from modules import charting
 import asyncio
+from modules import ops_events
 import logging
 from datetime import datetime, timezone
 from typing import Any
@@ -25,6 +26,7 @@ async def get_fear_greed_crypto() -> dict[str, Any] | None:
                 value = int(reading["value"])
                 if not 0 <= value <= 100:
                     return None
+                ops_events.provider("Alternative.me", True)
                 return {
                     "value": value,
                     "classification": reading["value_classification"],
@@ -33,6 +35,7 @@ async def get_fear_greed_crypto() -> dict[str, Any] | None:
                     "emoji": _get_fng_emoji(value),
                 }
     except Exception as e:
+        ops_events.provider("Alternative.me", False)
         logger.error(f"Failed to fetch Fear & Greed Index: {e}")
         return None
 

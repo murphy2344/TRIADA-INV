@@ -257,9 +257,13 @@ def _fetch_finnhub_general_news():
                     "source_domain": urlparse(url).netloc.lower(),
                 })
             _finnhub_cache = (time.monotonic(), items[:80])
+            from modules import ops_events
+            ops_events.provider("Finnhub", True)
             logger.info("NEWS_PROVIDER_OK provider=Finnhub items=%d", len(items))
             return list(_finnhub_cache[1])
         except Exception as exc:
+            from modules import ops_events
+            ops_events.provider("Finnhub", False)
             logger.warning("NEWS_PROVIDER_FAIL provider=Finnhub error=%s", type(exc).__name__)
             stale_items = list(_finnhub_cache[1])
             _finnhub_cache = (time.monotonic(), stale_items)

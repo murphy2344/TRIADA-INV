@@ -57,6 +57,8 @@ def fetch_upcoming(days_ahead: int = 14) -> list[dict]:
             )
             resp.raise_for_status()
             dates = resp.json().get("release_dates", [])
+            from modules import ops_events
+            ops_events.provider("FRED", True)
             for d in dates:
                 date_str = d.get("date")
                 if not date_str:
@@ -66,6 +68,8 @@ def fetch_upcoming(days_ahead: int = 14) -> list[dict]:
                     results.append({"name": name, "date": date_obj})
                     break  # только ближайшая дата по этому релизу
         except Exception as e:
+            from modules import ops_events
+            ops_events.provider("FRED", False)
             logger.warning("FRED fetch error (release_id=%s): %s", release_id, type(e).__name__)
             continue
 

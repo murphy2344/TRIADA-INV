@@ -15,7 +15,7 @@ from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandle
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
 from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands, miniapp_menu
-from modules.status_format import startup_status
+from modules import operations, ops_events
 from modules.miniapp_api import register_miniapp_routes
 from modules.scheduler import build_scheduler
 from modules.telegram_sender import notify_admin
@@ -225,7 +225,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
       # Admin control buttons
       from telegram import InlineKeyboardButton, InlineKeyboardMarkup
       keyboard = [
-          [InlineKeyboardButton("📊 Статус", callback_data="admin_status"),
+          [InlineKeyboardButton("Статус", callback_data="admin_status"),
            InlineKeyboardButton("🧪 Тест", callback_data="admin_test")],
           [InlineKeyboardButton("🔥 Breaking", callback_data="admin_breaking"),
            InlineKeyboardButton("⏰ Hourly", callback_data="admin_hourly")],
@@ -319,46 +319,14 @@ async def cmd_removechannel(update: Update, context: ContextTypes.DEFAULT_TYPE):
   await update.message.reply_text(("✅ " if ok else "⚠️ ") + message)
 
 
-@admin_only
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-  uptime = str(datetime.now() - BOT_START_TIME).split(".")[0]
-  try:
-      stats = await storage.get_today_stats()
-      accuracy = await storage.get_accuracy_stats(days=7)
-  except Exception:
-      if not failover.enabled():
-          raise
-      await update.message.reply_text("Статистика сейчас недоступна.\n" + failover.admin_summary())
+  # Infrastructure information goes only to the configured administrator's DM.
+  user = update.effective_user
+  if not user or not ADMIN_ID or str(user.id) != str(ADMIN_ID):
       return
-
-  next_jobs = []
-  if scheduler:
-      for job in scheduler.get_jobs():
-          nxt = job.next_run_time
-          if nxt:
-              msk_time = nxt.astimezone(MSK).strftime("%H:%M МСК")
-              next_jobs.append(f"  • {job.id}: {msk_time}")
-  next_str = "\n".join(next_jobs[:8]) if next_jobs else "нет данных"
-
-  if accuracy["total"] > 0:
-      accuracy_line = (
-          f"🎯 Точность рекомендаций (7 дней): "
-          f"<b>{accuracy['accuracy_pct']}%</b> ({accuracy['correct']}/{accuracy['total']})"
-      )
-  else:
-      accuracy_line = "🎯 Точность рекомендаций: пока нет проверенных данных"
-
-  text = (
-      f"📊 <b>Статус TRIADA INVESTING Bot</b>\n\n"
-      f"⏱ Аптайм: <b>{uptime}</b>\n"
-      f"📰 Постов сегодня: <b>{stats['posts']}</b>\n"
-      f"❌ Ошибок сегодня: <b>{stats['errors']}</b>\n"
-      f"{accuracy_line}\n\n"
-      f"<b>Следующие задачи:</b>\n{next_str}"
-  )
-  if failover.enabled():
-      text += "\n\n" + failover.admin_summary()
-  await update.message.reply_text(text, parse_mode="HTML")
+  monitor = context.bot_data.get("operations")
+  if monitor:
+      await monitor.tick(manual=True)
 
 
 @admin_only
@@ -862,11 +830,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
           return
 
       await query.answer()
+      if data == "admin_status":
+          await cmd_status(update, context)
+          return
       admin_id = str(user.id)
 
       # Map callbacks to command handlers
       handlers_map = {
-          "admin_status": (cmd_status, "📊 Получаю статус..."),
           "admin_test": (cmd_test, "🧪 Запускаю тест..."),
           "admin_breaking": (cmd_breaking, "⚡ Проверяю срочные новости..."),
           "admin_hourly": (cmd_hourly, "📰 Формирую часовой дайджест..."),
@@ -1077,10 +1047,7 @@ async def main():
       readiness_probe = asyncio.create_task(monitor_storage_readiness())
       shutdown.callback(readiness_probe.cancel)
       if failover.enabled():
-          async def notify_storage(message):
-              if admin_id:
-                  await application.bot.send_message(chat_id=admin_id, text=message)
-          monitor = asyncio.create_task(failover.monitor(storage.initialize_primary, notify_storage))
+          monitor = asyncio.create_task(failover.monitor(storage.initialize_primary, None))
           shutdown.callback(monitor.cancel)
 
       await shutdown.enter_async_context(dedup.polling_lease())
@@ -1103,93 +1070,19 @@ async def main():
       forum_topics.set_topic_ids(topic_ids)
       logger.info("Forum topics initialized: %s", topic_ids)
 
-      if admin_id:
-          sqlite_ok = False
-          try:
-              stats = await storage.get_today_stats()
-              sqlite_ok = True
-              sqlite_status = "✅ SQLite — OK"
-          except Exception as e:
-              sqlite_status = f"❌ SQLite — ОШИБКА: {e}"
-
-          redis_ok, redis_error = await dedup.check_redis_connection()
-          if redis_ok:
-              redis_status = "✅ Upstash Redis — OK"
-          elif not dedup.USE_REDIS:
-              redis_status = "⚠️ Upstash Redis — не настроен (fallback SQLite)"
-          else:
-              redis_status = f"❌ Upstash Redis — ошибка: {redis_error}"
-
-          topics_ok = len(topic_ids) == len(forum_topics.TOPIC_NAMES)
-          db_url = db_compat.DATABASE_URL
-          if db_compat.is_postgres():
-              db_label = "Neon PostgreSQL" if "neon.tech" in db_url.lower() else "PostgreSQL"
-              if failover.enabled():
-                  db_label = "Хранилище (" + failover.MODE_LABELS.get(failover.modes.get("bot_stats"), "проверка") + ")"
-              db_status = f"{'🟢' if sqlite_ok else '🔴'} {db_label} — {'подключение и запрос OK' if sqlite_ok else 'ошибка подключения / запроса'}"
-          else:
-              db_label = "SQLite"
-              db_status = f"{'🟢' if sqlite_ok else '🔴'} SQLite — {'подключение и запрос OK' if sqlite_ok else 'ошибка подключения / запроса'}"
-
-          redis_status = (
-              f"🟢 Upstash Redis — подключение OK"
-              if redis_ok else
-              ("🟡 Upstash Redis — не настроен, используется fallback"
-               if not dedup.USE_REDIS else
-               "🔴 Upstash Redis — проверка не пройдена")
-          )
-          msg = startup_status(
-              timestamp=datetime.now(MSK).strftime('%d.%m.%Y %H:%M:%S'),
-              db_label=db_label, db_ok=sqlite_ok, redis_ok=redis_ok,
-              redis_configured=dedup.USE_REDIS, topics=len(topic_ids),
-              topics_total=len(forum_topics.TOPIC_NAMES), jobs=0, scheduler_ok=None,
-              ai_models=(GROQ_MODEL, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, "Groq"),
-          )
-          startup_message = await application.bot.send_message(
-              chat_id=admin_id, text=msg, parse_mode="HTML", disable_web_page_preview=True
-          )
-          logger.info("Initial startup diagnostic sent. DB=%s, Redis=%s", db_label, redis_ok)
-
-
       # Start scheduled publishing only after this process owns polling.
       # During Render's overlapping deploy window, a waiting instance must not
       # run scheduled jobs alongside the currently active instance.
       scheduler = build_scheduler(application.bot, admin_id)
+      ops_events.attach(scheduler)
       scheduler.start()
       shutdown.callback(scheduler.shutdown, wait=False)
       logger.info("Scheduler started with all jobs (misfire_grace_time=600s)")
       if admin_id:
-          # Recheck core dependencies after scheduler startup, then edit the original Telegram message.
-          try:
-              await storage.get_today_stats()
-              db_final_ok = True
-          except Exception as exc:
-              db_final_ok = False
-              logger.error("Startup DB health check failed: %s", type(exc).__name__)
-
-          redis_final_ok, redis_final_error = await dedup.check_redis_connection()
-          jobs = scheduler.get_jobs()
-          scheduler_ok = bool(scheduler.running and jobs)
-          topics_final_ok = len(topic_ids) == len(forum_topics.TOPIC_NAMES)
-
-          if db_compat.is_postgres() and failover.enabled():
-              db_label = "Хранилище (" + failover.MODE_LABELS.get(failover.modes.get("bot_stats"), "проверка") + ")"
-          final_msg = startup_status(
-              timestamp=datetime.now(MSK).strftime('%d.%m.%Y %H:%M:%S'),
-              db_label=db_label, db_ok=db_final_ok, redis_ok=redis_final_ok,
-              redis_configured=dedup.USE_REDIS, topics=len(topic_ids),
-              topics_total=len(forum_topics.TOPIC_NAMES), jobs=len(jobs), scheduler_ok=scheduler_ok,
-              ai_models=(GROQ_MODEL, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, "Groq"),
-          )
-          try:
-              await startup_message.edit_text(
-                  text=final_msg, parse_mode="HTML", disable_web_page_preview=True
-              )
-              logger.info("Startup diagnostic updated. DB=%s, Redis=%s, scheduler=%s/%s jobs",
-                          db_final_ok, redis_final_ok, scheduler_ok, len(jobs))
-          except Exception as exc:
-              logger.warning("Could not edit startup diagnostic message: %s", type(exc).__name__)
-
+          ops = operations.Monitor(application.bot, admin_id, scheduler)
+          application.bot_data["operations"] = ops
+          worker = asyncio.create_task(ops.run())
+          shutdown.callback(worker.cancel)
 
       if application.updater:
           await application.updater.start_polling(drop_pending_updates=False)
