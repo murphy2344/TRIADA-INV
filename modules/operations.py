@@ -83,6 +83,122 @@ def render(title, summary, groups):
     return message + "</blockquote>"
 
 
+STARTUP_RESOURCES = (
+    ("База приложения", "PostgreSQL"),
+    ("Память Redis", "Redis"),
+    ("ОЗУ контейнера", "Render · ОЗУ"),
+    ("CPU контейнера", "Render · CPU"),
+    ("Neon · вычисления", "Neon · вычисления"),
+    ("Neon · трафик", "Neon · трафик"),
+    ("Диск Upstash", "Upstash · диск"),
+    ("Upstash · запросы за месяц", "Upstash · запросы"),
+)
+PANEL_NAMES = (
+    ("Neon API", "Neon"),
+    ("Upstash API", "Upstash"),
+    ("Upstash · лимиты", "Upstash"),
+    ("Render API", "Render"),
+    ("Groq · каталог", "Groq"),
+    ("Gemini · каталог", "Gemini"),
+)
+
+
+def startup_resource_lines(rows):
+    """Present observed values only; consolidate missing measurements elsewhere."""
+    lines = []
+    for label, alias in STARTUP_RESOURCES:
+        prefix = label + " · "
+        row = next((r for r in rows if r.startswith(prefix)), None)
+        if not row:
+            continue
+        parts = row[len(prefix):].split(" · ")
+        if parts[0].startswith("нет данных"):
+            continue
+        amount = parts[0].replace(" / ", "/")
+        # Remove the repeated unit only when the two measurements use it.
+        for unit in (" МиБ", " ГиБ", " CU·ч", " яд."):
+            if unit + "/" in amount and unit in amount.split("/", 1)[1]:
+                amount = amount.replace(unit + "/", "/", 1)
+        pct = next((p for p in parts[1:] if p.endswith("%")), "")
+        remaining = next((p for p in parts[1:] if p.startswith("остаток ")), "")
+        limit = "лимит неизвестен" if "лимит н/д" in parts else ""
+        lines.append(" · ".join(filter(None, (alias, amount, pct, remaining or limit))))
+    return lines
+
+
+def render_startup(now, current, issues, core, rows, providers, changes=()):
+    """A deliberately short launch dashboard, not a fully expanded diagnostic dump."""
+    esc = html.escape
+    def healthy(name):
+        return issues.get(name, (None, ""))[0] == 0
+
+    sections = ["<b>Система запущена</b>",
+                "<i>" + esc(date(now) + " МСК") + "</i>"]
+    status = (f"Открытых инцидентов: {len(current)}" if current
+              else "По проверенным данным сбоев нет")
+    sections.append(esc(status))
+    health = []
+    labels = [("PostgreSQL", "PostgreSQL"), ("Upstash Redis", "Redis"),
+              ("Render · веб-сервис", "Render")]
+    available = [alias for name, alias in labels if healthy(name)]
+    if available:
+        health.append(", ".join(available) + (" — доступен" if len(available) == 1 else " — доступны"))
+    if any(name == "Render · нет адреса проверки" for name in core):
+        health.append("Render · нет адреса проверки")
+    if healthy("Telegram · группа"):
+        topics = next((r for r in core if r.startswith("Темы · ")), None)
+        health.append("Telegram · " + (topics.removeprefix("Темы · ").removeprefix("проверено ")
+                        + " тем" if topics and healthy("Темы") else "права администратора"))
+    for name in ("Планировщик", "Хранилище"):
+        if healthy(name):
+            item = next((r for r in core if r.startswith(name + " · ")), None)
+            if item:
+                health.append(item + (" задач" if name == "Планировщик" else ""))
+    today = next((r for r in core if r.startswith("Сегодня · ")), None)
+    if today:
+        health.append(today)
+    if health:
+        sections.append("\n<b>Инфраструктура</b>\n" + "\n".join(map(esc, health)))
+
+    values = startup_resource_lines(rows)
+    reset = next((r for r in rows if r.startswith("Конец периода Neon · ")), None)
+    if reset:
+        values.append(reset)
+    sections.append("\n<b>Ресурсы</b>\n" + ("\n".join(map(esc, values)) if values
+                    else "Измерения пока недоступны"))
+
+    integrations = []
+    ai = [alias for label, alias in PANEL_NAMES[-2:]
+          if label + " · доступен" in providers]
+    if ai:
+        integrations.append("AI · доступны каталоги " + ", ".join(ai))
+    missing = list(dict.fromkeys(alias for label, alias in PANEL_NAMES
+                   if label + " · доступ не настроен" in providers))
+    if missing:
+        integrations.append("API управления не настроены: " + ", ".join(missing))
+    elif "API управления · нет данных" in providers:
+        integrations.append("Данные панелей пока недоступны")
+    if integrations:
+        sections.append("\n<b>Интеграции</b>\n" + "\n".join(map(esc, integrations)))
+
+    problems = []
+    for name, value in sorted(current.items(), key=lambda p: -p[1]["level"])[:3]:
+        detail = " ".join(str(value["detail"]).split())
+        if len(detail) > 110:
+            detail = detail[:107] + "…"
+        problems.append(LEVEL[value["level"]] + " · " + name + " — " + detail)
+    if len(current) > 3:
+        problems.append(f"Ещё {len(current)-3} инцидентов — /status")
+    recovered = [name for level, name, _ in changes if not level]
+    if recovered:
+        problems.append("Восстановлено: " + ", ".join(recovered[:3])
+                        + (f" и ещё {len(recovered)-3}" if len(recovered)>3 else ""))
+    if problems:
+        sections.append("\n<b>Требует внимания</b>\n" + "\n".join(map(esc, problems)))
+    sections.append("\n/status — полный отчёт и расписание")
+    return "\n".join(sections)
+
+
 async def guarded(fn, timeout=7):
     try:
         return await asyncio.wait_for(fn, timeout)
@@ -297,9 +413,12 @@ class Monitor:
                 summary += f"Открытых проблем · {len(current)}" if current else "По проверенным данным сбоев нет"
                 if any("доступ не настроен" in line for line in providers):
                     summary += "\nЧасть API не подключена"
-                message = render(title, summary, [("Система", core), ("События", problems),
-                    ("Ресурсы · расход / лимит", rows), ("Интеграции · последние проверки", providers),
-                    ("Следующие запуски · МСК", jobs)])
+                if startup and not manual:
+                    message = render_startup(now, current, issues, core, rows, providers, changes)
+                else:
+                    message = render(title, summary, [("Система", core), ("События", problems),
+                        ("Ресурсы · расход / лимит", rows), ("Интеграции · последние проверки", providers),
+                        ("Следующие запуски · МСК", jobs)])
             elif changes:
                 message = render("События", f"{date(now)} МСК · {len(changes)} изменений", [("", [
                     f"{LEVEL[level]} · {key}\n{detail}" for level,key,detail in changes])])
