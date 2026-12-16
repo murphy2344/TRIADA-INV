@@ -74,6 +74,6 @@ def build_pulse_text(snapshot=None) -> str:
     context = observations(snapshot["quotes"])
     if context:
         lines.insert(0, context)
-    return (f"TRIADA / <b>Пульс рынка</b>\nСбор данных · {now:%d.%m %H:%M} МСК\n\n"
+    return (f"<b>Пульс рынка</b>\nСбор данных · {now:%d.%m %H:%M} МСК\n\n"
             + "\n\n".join(lines)
             + "\n\n<i>Yahoo Finance · изменение к предыдущему дневному значению. Возможна задержка.</i>")

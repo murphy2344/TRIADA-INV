@@ -139,5 +139,5 @@ def format_market_snapshot(data: dict[str, Any]) -> str:
     )
     if context:
         blocks.insert(0, context)
-    return ("TRIADA / <b>Мировые рынки</b>\n\n" + "\n\n".join(blocks)
+    return ("<b>Мировые рынки</b>\n\n" + "\n\n".join(blocks)
             + "\n\n<i>Yahoo Finance · к предыдущему дневному значению. Возможна задержка.</i>")

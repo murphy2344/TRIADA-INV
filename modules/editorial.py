@@ -119,7 +119,7 @@ def breaking(analysis, source, url):
     section = {"earnings": "ОТЧЁТНОСТЬ", "macro": "ЭКОНОМИКА", "central_bank": "СТАВКИ",
                "corporate": "КОМПАНИИ", "commodity": "СЫРЬЁ", "geopolitics": "ГЕОПОЛИТИКА",
                "regulatory": "РЕГУЛИРОВАНИЕ", "bonds": "ОБЛИГАЦИИ"}.get(analysis.get("ai_category"), "РЫНКИ")
-    blocks = [f"TRIADA / {section} · {level}", f"<b>{title or 'Рыночное событие'}</b>"]
+    blocks = [f"<b>{section}</b> · {level}", f"<b>{title or 'Рыночное событие'}</b>"]
     if analysis.get("source_reliability") == "rumor":
         blocks.insert(2, "<i>Сообщение не подтверждено.</i>")
     elif analysis.get("source_reliability") == "partial":
@@ -250,7 +250,7 @@ def render_chart(data, ticker):
 
     muted = "#A6ABB5"
     color = "#7EDCB3" if points[-1] > 0 else "#FF9494" if points[-1] < 0 else muted
-    label(58, 46, "TRIADA   /   РЫНКИ", 24, muted, True)
+    label(58, 46, "РЫНКИ", 24, muted, True)
     label(1142, 46, data.get("source", "Yahoo Finance"), 24, muted, anchor="rt")
     label(58, 114, ticker[:24], 64, bold=True, width=545)
     label(1142, 110, f"{points[-1]:+.2f}%", 69, color, True, "rt", 480)
