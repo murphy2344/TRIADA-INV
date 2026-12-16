@@ -496,7 +496,7 @@ async def monitor(initialize, notify):
     next_measure = 0
     next_refresh = time.monotonic() + 300
     while True:
-        if modes != previous:
+        if notify is not None and modes != previous:
             try:
                 observed = dict(modes)
                 from modules.status_format import storage_changes

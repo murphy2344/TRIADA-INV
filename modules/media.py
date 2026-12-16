@@ -1,4 +1,5 @@
 import io
+from modules import ops_events
 import logging
 import os
 import aiohttp
@@ -200,12 +201,14 @@ async def _google_cse(query: str, session: aiohttp.ClientSession) -> str | None:
                     "q": query, "searchType": "image", "num": 1, "safe": "active"},
             timeout=aiohttp.ClientTimeout(total=10)
         ) as r:
+            ops_events.provider("Google CSE", r.status == 200)
             if r.status != 200:
                 return None
             items = (await r.json()).get("items", [])
             if items:
                 return items[0].get("link")
     except Exception as e:
+        ops_events.provider("Google CSE", False)
         logger.warning(f"Google CSE error: {e}")
     return None
 
@@ -219,11 +222,13 @@ async def _pexels(query: str, session: aiohttp.ClientSession) -> str | None:
             headers={"Authorization": PEXELS_API_KEY},
             timeout=aiohttp.ClientTimeout(total=10)
         ) as r:
+            ops_events.provider("Pexels", r.status == 200)
             if r.status == 200:
                 photos = (await r.json()).get("photos", [])
                 if photos:
                     return photos[0]["src"]["large"]
     except Exception as e:
+        ops_events.provider("Pexels", False)
         logger.warning(f"Pexels error: {e}")
     return None
 
@@ -237,11 +242,13 @@ async def _pixabay(query: str, session: aiohttp.ClientSession) -> str | None:
             f"&image_type=photo&orientation=horizontal&per_page=5",
             timeout=aiohttp.ClientTimeout(total=10)
         ) as r:
+            ops_events.provider("Pixabay", r.status == 200)
             if r.status == 200:
                 hits = (await r.json()).get("hits", [])
                 if hits:
                     return hits[0]["largeImageURL"]
     except Exception as e:
+        ops_events.provider("Pixabay", False)
         logger.warning(f"Pixabay error: {e}")
     return None
 

@@ -317,7 +317,8 @@ async def send_two_messages(
 
 
 async def notify_admin(bot: Bot, admin_id: str, message: str):
-    if not admin_id:
+    from modules import ops_events
+    if not admin_id or ops_events.job_failure():
         return
     try:
         await bot.send_message(chat_id=admin_id, text=message, parse_mode=ParseMode.HTML)

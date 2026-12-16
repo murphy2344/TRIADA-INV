@@ -9,7 +9,7 @@ from modules import news_sources, ai_analyzer, charting, media, formatter, minia
 from modules import dedup, storage, telegram_sender, critic, market_pulse, econ_calendar, earnings, sector_heatmap, forum_topics, telegram_monitor
 from config.config import ADMIN_ID
 from modules.group_editions import EDITIONS
-from modules import news_updates, edition_selection, news_evidence, editorial
+from modules import ops_events, news_updates, edition_selection, news_evidence, editorial
 from modules.track_record import ROUND_TRIP_COST_BPS, benchmark_for
 
 logger = logging.getLogger(__name__)
@@ -205,11 +205,11 @@ async def _archive_digest(kind, now, body, analyses=(), *, details=None):
 async def _publish_group_edition(bot, kind, text, destination, *, media=None, analyses=(), details=None):
     clean = editorial.report_text(text)
     if not clean:
-        return False
+        return ops_events.delivery(False)
     parts = telegram_sender.report_parts(clean)
     if not parts:
         logger.error("Unsafe or oversized group report: %s", kind)
-        return False
+        return ops_events.delivery(False)
     display = parts[0]
     if media is None:
         sent = await telegram_sender.send_text(bot, display, **destination)
@@ -217,8 +217,9 @@ async def _publish_group_edition(bot, kind, text, destination, *, media=None, an
         sent = await telegram_sender.send_photo_text(bot, media, display, **destination)
     for part in parts[1:]:
         if not sent:
-            return False
+            return ops_events.delivery(False)
         sent = await telegram_sender.send_text(bot, part, **destination)
+    ops_events.delivery(sent)
     if sent:
         await _archive_digest(kind, datetime.now(MSK), text, analyses, details=details)
     return sent
@@ -379,6 +380,7 @@ async def _process_story(bot, item, admin_id, digest_only):
             reply_markup=formatter.breaking_keyboard(analysis, url, asset_url),
             **_topic_kwargs(analysis)
         )
+        ops_events.delivery(ok)
         if not ok:
             await fail("Telegram отправка", send_detail)
             return False
@@ -541,8 +543,8 @@ async def _run_edition(bot, kind, admin_id=None):
     display = body
     if analyses:
         header, display = editorial.digest_display(header, body, analyses[0])
-    if not await telegram_sender.send_two_messages(
-            bot, photo, header, display, compact=True, **_topic_kwargs_for_analyses(analyses)):
+    if not ops_events.delivery(await telegram_sender.send_two_messages(
+            bot, photo, header, display, compact=True, **_topic_kwargs_for_analyses(analyses))):
         if admin_id:
             await telegram_sender.notify_admin(bot, admin_id, f"Не удалось отправить выпуск {kind}.")
         return 0
@@ -664,6 +666,7 @@ async def update_market_pulse(bot, admin_id: str = None):
         text = market_pulse.build_pulse_text(snapshot)
         current_id = await storage.get_meta("pulse_message_id")
         new_id = await telegram_sender.update_pinned_message(bot, editorial.compact_report(text), current_id)
+        ops_events.delivery(bool(new_id))
         if new_id and new_id != current_id:
             await storage.set_meta("pulse_message_id", new_id)
         if new_id:

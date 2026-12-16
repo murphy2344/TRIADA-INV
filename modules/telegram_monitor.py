@@ -3,6 +3,7 @@
 TG_SESSION_STRING is a credential. Never log it or commit it. Generate it once
 locally with scripts/generate_session.py, then store it as a Render secret.
 """
+from modules import ops_events
 import logging
 import json
 import os
@@ -114,10 +115,12 @@ async def fetch_new_messages() -> list[dict]:
         return []
 
     messages: list[dict] = []
+    failed = False
     client = TelegramClient(StringSession(TG_SESSION_STRING), api_id, TG_API_HASH)
     try:
         await client.connect()
         if not await client.is_user_authorized():
+            ops_events.provider("Каналы Telegram", False)
             logger.error("Telegram monitor session is not authorized")
             return []
 
@@ -154,8 +157,10 @@ async def fetch_new_messages() -> list[dict]:
                 if max_seen > last_id:
                     await storage.set_meta(cursor_key, str(max_seen))
             except Exception:
+                failed = True
                 logger.exception("Telegram monitor channel failed: %s", channel)
     except Exception:
+        failed = True
         logger.exception("Telegram monitor connection failed")
     finally:
         try:
@@ -163,4 +168,5 @@ async def fetch_new_messages() -> list[dict]:
         except Exception:
             logger.exception("Telegram monitor disconnect failed")
 
+    ops_events.provider("Каналы Telegram", not failed)
     return messages

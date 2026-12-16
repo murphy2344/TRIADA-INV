@@ -44,6 +44,8 @@ def fetch_cot(contract_keyword: str) -> dict | None:
         resp = requests.get(CFTC_URL, params=params, timeout=TIMEOUT)
         resp.raise_for_status()
         data = resp.json()
+        from modules import ops_events
+        ops_events.provider("CFTC", True)
         if not data:
             logger.warning(f"COT: no data for '{contract_keyword}'")
             return None
@@ -58,6 +60,8 @@ def fetch_cot(contract_keyword: str) -> dict | None:
             "commercial_short": int(row.get("comm_positions_short_all", 0) or 0),
         }
     except Exception as e:
+        from modules import ops_events
+        ops_events.provider("CFTC", False)
         logger.error(f"COT fetch error for '{contract_keyword}': {e}")
         return None
 

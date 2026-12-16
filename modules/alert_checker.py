@@ -30,7 +30,8 @@ async def check_alerts(bot, admin_id: str = None):
 
     except Exception as e:
         logger.error(f"Error checking alerts: {e}")
-        if admin_id:
+        from modules import ops_events
+        if admin_id and not ops_events.job_failure():
             try:
                 await bot.send_message(
                     chat_id=admin_id,
