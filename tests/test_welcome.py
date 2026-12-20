@@ -111,3 +111,22 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                          dict(published_at=(now - timedelta(days=2)).isoformat()),
                          dict(published_at=(now + timedelta(days=1)).isoformat())):
             self.assertEqual(welcome.highlight([row | override]), welcome.EXAMPLE)
+
+
+class AvatarTests(unittest.IsolatedAsyncioTestCase):
+    async def test_set_once(self):
+        bot = Obj(id=15, set_my_profile_photo=AsyncMock(return_value=True))
+        with patch("modules.failover.modes", {"bot_meta": "primary"}), \
+                patch.object(welcome.storage, "get_meta", side_effect=[None, "installed"]), \
+                patch.object(welcome.storage, "set_meta") as save:
+            await welcome.install_avatar(bot)
+            await welcome.install_avatar(bot)
+            bot.set_my_profile_photo.assert_awaited_once()
+            save.assert_awaited_once_with("platinum_avatar_v1_15", "installed")
+
+    async def test_no_upload_in_reserve(self):
+        bot = Obj(id=15, set_my_profile_photo=AsyncMock())
+        with patch("modules.failover.modes", {"bot_meta": "reserve"}), \
+                patch.object(welcome.storage, "get_meta", return_value=None):
+            await welcome.install_avatar(bot)
+        bot.set_my_profile_photo.assert_not_awaited()

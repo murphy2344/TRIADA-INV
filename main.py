@@ -1031,6 +1031,11 @@ async def main():
           # A transient Telegram API failure must not stop polling or scheduled jobs.
           logger.error("Could not configure Telegram Mini App menu button: %s", type(exc).__name__)
 
+      try:
+          await asyncio.wait_for(welcome.install_avatar(application.bot), timeout=10)
+      except Exception as exc:
+          logger.warning("WELCOME avatar unavailable (%s)", type(exc).__name__)
+
       topic_ids = await forum_topics.ensure_topics_exist(application.bot, GROUP_CHAT_ID)
       forum_topics.set_topic_ids(topic_ids)
       logger.info("WELCOME group_link=%s terminal=%s", bool(await welcome.group_url(application.bot)),

@@ -15,8 +15,9 @@ from modules import welcome_cover, editorial, forum_topics, miniapp_menu, storag
 
 logger = logging.getLogger(__name__)
 INTRO = (
-    "<b>Терминал</b> — графики, показатели компаний и ваш портфель.\n\n"
-    "<b>Аналитика</b> — ИИ разбирает новости и объясняет, как они могут повлиять на цены."
+    "<b>Что движет рынками?</b>\n\n"
+    "В группе ИИ объясняет, как новости могут повлиять на акции, валюты и сырьё.\n\n"
+    "В терминале — графики, отчётность компаний и ваш портфель."
 )
 EXAMPLE = (
     "<b>Пример разбора</b>\n"
@@ -84,29 +85,30 @@ async def preview():
 async def home(bot):
     group = await group_url(bot)
     terminal = miniapp_menu.launch_button("Открыть терминал")
-    news = (Button("Читать аналитику в группе", url=group) if group
-            else miniapp_menu.launch_button("Новости и аналитика", "news_latest"))
+    news = (Button("Новости и аналитика", url=group) if group
+            else miniapp_menu.launch_button("Новости в терминале", "news_latest"))
     rows = [[button] for button in (terminal, news) if button]
-    rows.append([Button("Личные инструменты", callback_data="user_tools")])
+    rows.append([Button("Мои инструменты", callback_data="user_tools")])
 
     return InlineKeyboardMarkup(rows)
 
 
 async def send(message, bot):
     menu = await home(bot)
+    caption = INTRO if any(b.url for row in menu.inline_keyboard for b in row) else INTRO.replace("В группе ИИ", "ИИ")
     try:
         cover = await asyncio.to_thread(welcome_cover.render)
     except Exception as exc:
         logger.warning("Welcome cover unavailable (%s)", type(exc).__name__)
     else:
         try:
-            await message.reply_photo(photo=cover, caption=INTRO, parse_mode="HTML", reply_markup=menu)
+            await message.reply_photo(photo=cover, caption=caption, parse_mode="HTML", reply_markup=menu)
             logger.info("WELCOME start cover=sent")
             return
         except BadRequest:
             # Retry only on explicit rejection. A timeout may already have delivered the photo.
             logger.warning("Telegram rejected welcome photo")
-    await message.reply_text("<b>Что движет рынками?</b>\n\n" + INTRO, parse_mode="HTML", reply_markup=menu)
+    await message.reply_text(caption, parse_mode="HTML", reply_markup=menu)
 
 
 def tools(admin=False):
@@ -123,3 +125,19 @@ def tools(admin=False):
     pairs += ((("Назад", "home"),),)
     return InlineKeyboardMarkup([[Button(label, callback_data="user_" + action)
                                   for label, action in pair] for pair in pairs])
+
+
+async def install_avatar(bot):
+    """Apply this edition once per bot. Preserve later manual profile changes."""
+    from pathlib import Path
+    from telegram import InputProfilePhotoStatic
+    from modules import failover
+
+    key = f"platinum_avatar_v1_{bot.id}"
+    if await storage.get_meta(key) or failover.modes.get("bot_meta") != "primary":
+        return
+    logo = Path(__file__).resolve().parents[1] / "artifacts/miniapp/src/triada-logo.jpeg"
+    photo = InputProfilePhotoStatic(logo.read_bytes())
+    if await bot.set_my_profile_photo(photo=photo):
+        await storage.set_meta(key, "installed")
+        logger.info("WELCOME platinum avatar installed")

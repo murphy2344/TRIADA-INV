@@ -65,7 +65,7 @@ async def configure_menu_button(bot) -> bool:
         return False
     await bot.set_chat_menu_button(
         menu_button=MenuButtonWebApp(
-            text="Открыть TRIADA",
+            text="Терминал",
             web_app=WebAppInfo(url=url),
         )
     )
