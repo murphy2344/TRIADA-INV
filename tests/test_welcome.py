@@ -1,3 +1,5 @@
+from io import BytesIO
+from PIL import Image
 import os
 from telegram.error import BadRequest
 import unittest
@@ -32,9 +34,24 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(call.kwargs["caption"]), 180)
         terminal, group, tools = call.kwargs["reply_markup"].inline_keyboard
         self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
-        self.assertEqual(terminal[0].to_dict()["style"], "primary")
+        self.assertNotIn("style", terminal[0].to_dict())
         self.assertEqual(group[0].url, "https://t.me/test_group")
         self.assertEqual(tools[0].callback_data, "user_tools")
+
+    def test_monochrome_banner(self):
+        with Image.open(BytesIO(welcome.welcome_cover.render())) as banner:
+            self.assertEqual(banner.mode, "L")
+            self.assertGreaterEqual(banner.width, 1280)
+            self.assertAlmostEqual(banner.width / banner.height, 2.65, delta=0.02)
+            self.assertLessEqual(banner.getpixel((0, 0)), 2)
+            self.assertGreater(banner.getextrema()[1], 245)
+
+    async def test_missing_artwork(self):
+        with patch.object(welcome.welcome_cover, "render", side_effect=FileNotFoundError):
+            await main.cmd_start(self.update, self.context)
+        self.message.reply_photo.assert_not_awaited()
+        self.message.reply_text.assert_awaited_once()
+        self.assertIn("test_group", str(self.message.reply_text.await_args))
 
     async def test_photo_rejected(self):
         self.message.reply_photo.side_effect = BadRequest("invalid photo")

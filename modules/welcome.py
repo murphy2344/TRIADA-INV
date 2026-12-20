@@ -84,8 +84,6 @@ async def preview():
 async def home(bot):
     group = await group_url(bot)
     terminal = miniapp_menu.launch_button("Открыть терминал")
-    if terminal:
-        terminal = Button(terminal.text, web_app=terminal.web_app, api_kwargs={"style": "primary"})
     news = (Button("Читать аналитику в группе", url=group) if group
             else miniapp_menu.launch_button("Новости и аналитика", "news_latest"))
     rows = [[button] for button in (terminal, news) if button]
