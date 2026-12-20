@@ -1,0 +1,83 @@
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as Obj
+from unittest.mock import AsyncMock, patch
+
+import main
+from modules import welcome, miniapp_menu
+
+
+class WelcomeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, MINIAPP_URL="https://example.org/app", TRIADA_GROUP_URL=""))
+        self.enterContext(patch.object(main, "ADMIN_ID", "45"))
+        self.enterContext(patch.object(welcome.forum_topics, "target_chat_id", return_value="-100123"))
+        self.enterContext(patch.object(welcome, "_group_cache", {}))
+        self.archive = self.enterContext(patch.object(welcome.storage, "get_recent_news", AsyncMock(return_value=[])))
+        self.bot = Obj(username="test_bot", get_chat=AsyncMock(return_value=Obj(username="test_group")))
+        self.context = Obj(args=[], bot=self.bot)
+        self.message = Obj(reply_text=AsyncMock(), chat=Obj(type="private"), reply_markup=None)
+        self.user = Obj(id=15, username=None)
+        self.update = Obj(message=self.message, effective_user=self.user, effective_chat=self.message.chat)
+
+    async def test_private(self):
+        await main.cmd_start(self.update, self.context)
+        self.message.reply_text.assert_awaited_once()
+        call = self.message.reply_text.await_args
+        self.assertIn(welcome.EXAMPLE, call.args[0])
+        terminal, group, tools = call.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
+        self.assertEqual(group[0].url, "https://t.me/test_group")
+        self.assertEqual(tools[0].callback_data, "user_tools")
+
+    async def test_private_forum_offline_archive(self):
+        self.bot.get_chat.return_value = Obj(username=None, invite_link="https://t.me/+sensitive")
+        self.archive.side_effect = TimeoutError
+        self.assertEqual(await welcome.preview(), welcome.EXAMPLE)
+        menu = await welcome.home(self.bot, True)
+        self.assertIn("target=news_latest", menu.inline_keyboard[1][0].web_app.url)
+        self.assertNotIn("sensitive", str(menu))
+        self.assertEqual(menu.inline_keyboard[-1][0].callback_data, "user_admin")
+        os.environ["TRIADA_GROUP_URL"] = "https://t.me/+explicit_link"
+        self.assertEqual(await welcome.group_url(self.bot), os.environ["TRIADA_GROUP_URL"])
+
+    async def test_navigation(self):
+        query = Obj(message=self.message, data="user_tools", from_user=self.user,
+                    answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+        self.update.callback_query = query
+        await main.handle_callback(self.update, self.context)
+        self.assertIn("user_home", str(query.edit_message_reply_markup.await_args))
+        query.data = "user_home"
+        await main.handle_callback(self.update, self.context)
+        self.assertIn("test_group", str(query.edit_message_reply_markup.await_args))
+        query.data = "user_admin"
+        await main.handle_callback(self.update, self.context)
+        self.message.reply_text.assert_not_awaited()
+        self.user.id = 45
+        await main.handle_callback(self.update, self.context)
+        self.assertIn("admin_status", str(self.message.reply_text.await_args))
+
+    async def test_group_and_asset(self):
+        self.message.chat.type = "supergroup"
+        await main.cmd_start(self.update, self.context)
+        self.assertIn("test_bot?start=home", str(self.message.reply_text.await_args))
+        self.message.chat.type = "private"
+        self.context.args = [miniapp_menu.asset_link("test_bot", "NVDA").split("=")[1]]
+        with patch.object(main, "show_asset_summary") as show:
+            await main.cmd_start(self.update, self.context)
+            show.assert_awaited_once_with(self.update, "NVDA")
+        self.archive.assert_not_called()
+
+    def test_source_age_and_escaping(self):
+        now = datetime.now(timezone.utc)
+        row = dict(status="published", title="Нефть & газ", source="А & Б", url="https://example.org/a",
+                   published_at=now.isoformat(), analysis={"impact_text": "Цены могут быть < 10"})
+        text = welcome.highlight([row])
+        self.assertIn("Нефть &amp; газ", text)
+        self.assertIn("&lt; 10", text)
+        self.assertIn("МСК", text)
+        for override in (dict(status="draft"), dict(url="bad"), dict(analysis={}),
+                         dict(published_at=(now - timedelta(days=2)).isoformat()),
+                         dict(published_at=(now + timedelta(days=1)).isoformat())):
+            self.assertEqual(welcome.highlight([row | override]), welcome.EXAMPLE)
