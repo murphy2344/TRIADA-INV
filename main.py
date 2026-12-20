@@ -196,11 +196,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
       await update.message.reply_text("TRIADA INVESTING", reply_markup=InlineKeyboardMarkup([[button]]))
       return
 
-  story, menu = await asyncio.gather(welcome.preview(), welcome.home(context.bot, menu_admin(update.effective_user)))
-  await update.message.reply_text(
-      welcome.INTRO + "\n\n" + story, parse_mode="HTML", disable_web_page_preview=True, reply_markup=menu,
-  )
-  logger.info("WELCOME start preview=%s", "example" if story == welcome.EXAMPLE else "news")
+  await welcome.send(update.message, context.bot)
 
 
 def menu_admin(user):
@@ -607,14 +603,17 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if data.startswith("user_"):
       await query.answer()
 
-      if data in {"user_tools", "user_home", "user_admin"}:
+      if data in {"user_tools", "user_home", "user_admin", "user_preview"}:
           if not query.message or query.message.chat.type != "private":
               return
           if data == "user_admin":
               if menu_admin(user):
                   await show_admin_panel(query.message)
               return
-          menu = welcome.tools() if data == "user_tools" else await welcome.home(context.bot, menu_admin(user))
+          if data == "user_preview":
+              await query.message.reply_text(await welcome.preview(), parse_mode="HTML", disable_web_page_preview=True)
+              return
+          menu = welcome.tools(menu_admin(user)) if data == "user_tools" else await welcome.home(context.bot)
           if menu != query.message.reply_markup:
               await query.edit_message_reply_markup(reply_markup=menu)
           return
