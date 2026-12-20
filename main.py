@@ -202,7 +202,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
       await update.message.reply_text("TRIADA INVESTING", reply_markup=InlineKeyboardMarkup([[button]]))
       return
 
-  await welcome.send(update.message, context.bot)
+  await welcome.send(update.message, context.bot, update.effective_user.id)
 
 
 def menu_admin(user):
@@ -932,6 +932,11 @@ async def handle_feedback(update: Update, context: ContextTypes.DEFAULT_TYPE):
           )
           logger.info(f"Feedback from user {user.id}: {text[:50]}...")
       return
+
+  if update.effective_chat.type == "private":
+      from modules import market_questions
+      if await market_questions.answer(update.message, text):
+          return
 
   if update.effective_chat.type == "private" and text == text.upper():
       ticker = miniapp_menu.valid_symbol(text)

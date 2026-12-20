@@ -1,5 +1,6 @@
 """Private Telegram entry point. Keep the first screen usable without the archive."""
 import asyncio
+from dataclasses import dataclass
 import html
 import logging
 import os
@@ -82,7 +83,14 @@ async def preview():
         return EXAMPLE
 
 
-def pulse_cards(rows, now):
+@dataclass(frozen=True)
+class Card:
+    body: str
+    symbols: tuple[str, ...]
+    brief: str
+
+
+def pulse_cards(rows, now, holdings=(), watching=(), *, only=None):
     """Select up to five distinct published stories. Never infer a price move."""
     candidates = []
     for row in rows:
@@ -112,6 +120,15 @@ def pulse_cards(rows, now):
             symbol = miniapp_menu.valid_symbol(value) if isinstance(value, str) else ""
             if symbol and symbol not in ("NONE", "NULL", "NAN") and symbol not in symbols:
                 symbols.append(symbol)
+        if only and only not in symbols:
+            continue
+        def priority(symbol):
+            if symbol == only or symbol in holdings:
+                return 0
+            return 1 if symbol in watching else 2
+
+        symbols.sort(key=priority)
+        rank = priority(symbols[0]) if symbols else 2
         lines = [f"<b>{html.escape(title)}</b>"]
         if symbols:
             lines.append(" · ".join(editorial.asset_label(s) for s in symbols[:3]))
@@ -120,25 +137,70 @@ def pulse_cards(rows, now):
         if watch and not watch.endswith("…"):
             lines.append(f"\n<b>Дальше</b> · {watch}")
         lines.append(f"\n{link} · {editorial.source_time(stamp)}")
-        candidates.append((level != "high", age, title.casefold(), "\n".join(lines), symbols))
+        # Keep the first view short. The same item opens first in Pulse.
+        label = editorial.section_name(analysis).capitalize()
+        if symbols:
+            label += " · " + editorial.asset_label(symbols[0])
+        brief = f"{label}\n<b>{html.escape(title)}</b>\n"
+        if len(title) + len(impact) <= 165:
+            brief += f"Оценка ИИ · {html.escape(impact)}\n"
+        local_time = editorial.source_time(stamp)
+        brief_time = local_time[:5] + local_time[10:]
+        short_link = link if len(source) <= 10 else editorial.source_link("Источник", row["url"])
+        brief += f"{short_link} · {brief_time}"
+        card = Card("\n".join(lines), tuple(symbols), brief)
+        candidates.append((rank, level != "high", age, title.casefold(), card))
     cards = {}
-    for _, _, key, text, symbols in sorted(candidates, key=lambda x: x[:2]):
-        cards.setdefault(key, (text, symbols))
+    for _, _, _, key, card in sorted(candidates, key=lambda x: x[:3]):
+        cards.setdefault(key, card)
     return list(cards.values())[:5]
 
 
-async def load_cards():
-    rows = await asyncio.wait_for(storage.get_recent_news(limit=50, hours=24), timeout=2)
-    return pulse_cards(rows, datetime.now(timezone.utc))
+async def interests(user_id):
+    if not user_id:
+        return (), ()
+
+    async def read(fetch):
+        try:
+            return await asyncio.wait_for(fetch(user_id), timeout=0.85)
+        except Exception as exc:
+            logger.warning("Welcome preferences unavailable (%s)", type(exc).__name__)
+            return []
+
+    positions, watched = await asyncio.gather(read(storage.get_portfolio), read(storage.get_watchlist))
+    holdings = {miniapp_menu.valid_symbol(p.get("ticker")) for p in positions if isinstance(p, dict)}
+    return holdings, {miniapp_menu.valid_symbol(t) for t in watched}
+
+
+async def load_cards(user_id=None, *, only=None):
+    rows, (holdings, watched) = await asyncio.gather(
+        asyncio.wait_for(storage.get_recent_news(limit=50, hours=24), timeout=2),
+        interests(user_id),
+    )
+    return pulse_cards(rows, datetime.now(timezone.utc), holdings, watched, only=only)
+
+
+async def landing(bot, user_id):
+    async def brief():
+        try:
+            cards = await load_cards(user_id)
+            if cards:
+                card = cards[0]
+                example = card.symbols[0] if card.symbols else "NVDA"
+                return card.brief + f"\n\n<i>Спросите «Что с {example}?»</i>"
+        except Exception as exc:
+            logger.warning("Welcome brief unavailable (%s)", type(exc).__name__)
+        return INTRO
+    return await asyncio.gather(brief(), home(bot))
 
 
 def group_button(url):
     return Button("ТГ-группа", url=url)
 
 
-async def pulse(index, group=""):
+async def pulse(index, group="", user_id=None):
     try:
-        cards = await load_cards()
+        cards = await load_cards(user_id)
     except Exception as exc:
         logger.warning("Pulse archive unavailable (%s)", type(exc).__name__)
         cards = []
@@ -148,7 +210,7 @@ async def pulse(index, group=""):
     keyboard = []
     if cards:
         index %= len(cards)
-        story, symbols = cards[index]
+        story, symbols = cards[index].body, cards[index].symbols
         text = f"<b>Пульс рынка</b>  ·  {index + 1} из {len(cards)}\n\n{story}"
         asset = (miniapp_menu.launch_button(f"Открыть {symbols[0]}", f"asset_{symbols[0]}")
                  if symbols else miniapp_menu.launch_button("Открыть терминал"))
@@ -170,9 +232,9 @@ async def navigate(query, bot, admin):
     if query.data == "user_tools":
         text, menu = "<b>Мои инструменты</b>\n\nВыберите действие или отправьте тикер.", tools(admin)
     elif query.data == "user_home":
-        text, menu = INTRO, await home(bot)
+        text, menu = await landing(bot, query.from_user.id)
     else:
-        text, menu = await pulse(int(query.data[-1]), await group_url(bot))
+        text, menu = await pulse(int(query.data[-1]), await group_url(bot), query.from_user.id)
     try:
         if query.message.photo:
             await query.edit_message_caption(caption=text, parse_mode="HTML", reply_markup=menu)
@@ -195,21 +257,21 @@ async def home(bot):
     return InlineKeyboardMarkup(rows)
 
 
-async def send(message, bot):
-    menu = await home(bot)
+async def send(message, bot, user_id):
+    caption, menu = await landing(bot, user_id)
     try:
         cover = await asyncio.to_thread(welcome_cover.render)
     except Exception as exc:
         logger.warning("Welcome cover unavailable (%s)", type(exc).__name__)
     else:
         try:
-            await message.reply_photo(photo=cover, caption=INTRO, parse_mode="HTML", reply_markup=menu)
+            await message.reply_photo(photo=cover, caption=caption, parse_mode="HTML", reply_markup=menu)
             logger.info("WELCOME start cover=sent")
             return
         except BadRequest:
             # Retry only on explicit rejection. A timeout may already have delivered the photo.
             logger.warning("Telegram rejected welcome photo")
-    await message.reply_text(INTRO, parse_mode="HTML", reply_markup=menu)
+    await message.reply_text(caption, parse_mode="HTML", reply_markup=menu)
 
 
 def tools(admin=False):
