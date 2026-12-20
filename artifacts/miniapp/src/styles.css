@@ -96,17 +96,10 @@ button, [role="button"] { -webkit-tap-highlight-color: transparent; }
 .topbar { position: sticky; top: 0; z-index: 15; height: 66px; padding: 0 18px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; background: rgba(0,0,0,.9); border-bottom: 1px solid var(--line); backdrop-filter: blur(20px); }
 .demo-banner + .topbar { top: 27px; }
 .brand { appearance: none; border: 0; background: none; padding: 0; display: flex; align-items: center; gap: 9px; justify-self: start; font-size: 14px; font-weight: 750; letter-spacing: .08em; cursor: pointer; }
-.triangle-logo { width: 64px; height: 54px; display: inline-grid; place-items: center; overflow: hidden; }
-.triangle-logo img { width: 100%; aspect-ratio: 1; display: block; transform: scale(1.38); mix-blend-mode: screen; }
-.triangle-logo--mark { width: 44px; height: 44px; position: relative; }
-.triangle-logo--mark img {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 92px;
-  max-width: none;
-  transform: translate(-50%, -36.8%);
-}
+.triangle-logo { width: 96px; display: grid; place-items: center; }
+.triangle-logo img { width: 100%; aspect-ratio: 1; display: block; mix-blend-mode: screen; }
+.triangle-logo--mark { width: 44px; height: 44px; }
+.triangle-logo--mark img { transform: scale(1.34) translateY(3%); pointer-events: none; }
 .screen-title { font-size: 13px; font-weight: 650; color: #c9cdd4; }
 .top-actions { display: flex; gap: 8px; justify-self: end; }
 .top-actions button,.round-action { width: 35px; height: 35px; border: 1px solid var(--line); border-radius: 50%; display: grid; place-items: center; background: var(--surface); cursor: pointer; position: relative; }
@@ -222,43 +215,38 @@ h1,h2,h3,p { margin-top: 0; }
   background: #000000;
 }
 .session-splash-stage {
-  width: min(320px, 88vw, 85vh);
-  opacity: 1;
+  transform: translateY(-8%);
+  width: min(216px, 60vw, 46vh);
+  display: grid;
+  justify-items: center;
   transition-property: opacity;
   transition-timing-function: ease-in-out;
 }
 .session-splash-stage.is-leaving { opacity: 0; }
-.session-splash-mark { position: relative; }
-.session-splash-symbol, .session-splash-name { opacity: 0; }
-/* Crop two layers of the original artwork at the gap between the mark and wordmark. */
-.session-splash-symbol { clip-path: inset(0 0 42% 0); }
-.session-splash-name { position: absolute; inset: 0; clip-path: inset(58% 0 0 0); }
-.session-splash-mark img {
+.session-splash-stage img {
+  width: 100%; height: auto;
+  animation: platinum-in .52s ease-out both;
+}
+.session-splash-name {
+  margin-top: -12%;
+  font: 500 min(27px, 7vw, 5vh)/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: .38em;
+  padding-left: .38em;
+  text-align: center;
+  color: #fff;
+  animation: platinum-in .48s .14s ease-out both;
+}
+.session-splash-name span {
   display: block;
-  width: 100%;
-  height: auto;
-  filter: contrast(1.08);
+  margin-top: .72em;
+  font-size: .41em;
+  color: #c6c6c6;
+  letter-spacing: .45em;
+  padding-right: .38em;
 }
-.session-splash-mark.is-visible .session-splash-symbol,
-.session-splash-mark.is-visible .session-splash-name {
-  animation: splash-fade-in 1.35s ease-in-out both;
-}
-.session-splash-mark.is-visible .session-splash-name { animation-delay: .3s; }
-.session-splash-mark.is-visible { animation: splash-breathe 3s 1.9s ease-in-out infinite; }
-.session-splash-stage.is-leaving .session-splash-mark { animation-play-state: paused; }
-@keyframes splash-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes splash-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .8; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .session-splash-stage { transition-property: none; }
-  .session-splash-mark.is-visible,
-  .session-splash-mark.is-visible .session-splash-symbol,
-  .session-splash-mark.is-visible .session-splash-name { animation: none; opacity: 1; }
+@keyframes platinum-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior:auto!important;transition:none!important;animation:none!important; } }
