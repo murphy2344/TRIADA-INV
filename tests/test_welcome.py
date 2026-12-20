@@ -18,6 +18,8 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(welcome.forum_topics, "target_chat_id", return_value="-100123"))
         self.enterContext(patch.object(welcome, "_group_cache", {}))
         self.archive = self.enterContext(patch.object(welcome.storage, "get_recent_news", AsyncMock(return_value=[])))
+        self.positions = self.enterContext(patch.object(welcome.storage, "get_portfolio", AsyncMock(return_value=[])))
+        self.watching = self.enterContext(patch.object(welcome.storage, "get_watchlist", AsyncMock(return_value=[])))
         self.bot = Obj(username="test_bot", get_chat=AsyncMock(return_value=Obj(username="test_group")))
         self.context = Obj(args=[], bot=self.bot)
         self.message = Obj(reply_photo=AsyncMock(), reply_text=AsyncMock(), chat=Obj(type="private"), photo=True, reply_markup=None)
@@ -28,7 +30,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         await main.cmd_start(self.update, self.context)
         self.message.reply_photo.assert_awaited_once()
         self.message.reply_text.assert_not_awaited()
-        self.archive.assert_not_called()
+        self.archive.assert_awaited_once()
         call = self.message.reply_photo.await_args
         self.assertTrue(call.kwargs["photo"].startswith(b"\xff\xd8"))
         self.assertLess(len(call.kwargs["caption"]), 180)
@@ -95,6 +97,51 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
                     published_at=datetime.now(timezone.utc).isoformat(),
                     analysis=dict(source_reliability="confirmed", impact_level=level,
                                   ticker="AAPL", impact_text="Влияние на спрос < 10%"))
+
+    async def test_personal_brief_and_pulse(self):
+        rows = [self.story("Рынок"), self.story("Избранное"), self.story("Позиция", "medium")]
+        rows[1]["analysis"]["ticker"] = "MSFT"
+        rows[1]["published_at"] = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        rows[2]["analysis"]["ticker"] = "NVDA"
+        self.positions.return_value = [{"ticker": "NVDA", "quantity": 98765}]
+        self.watching.return_value = ["MSFT"]
+        self.archive.return_value = rows
+        await main.cmd_start(self.update, self.context)
+        caption = self.message.reply_photo.await_args.kwargs["caption"]
+        self.assertIn("Позиция", caption)
+        self.assertIn("Что с NVDA?", caption)
+        self.assertNotIn("98765", caption)
+        self.positions.assert_awaited_once_with(self.user.id)
+        self.assertIn("Позиция", (await welcome.pulse(0, user_id=self.user.id))[0])
+        self.positions.side_effect = TimeoutError
+        self.assertIn("Избранное", (await welcome.landing(self.bot, 20))[0])
+        self.watching.return_value = []
+        self.assertIn("Рынок", (await welcome.landing(self.bot, 21))[0])
+        self.archive.side_effect = TimeoutError
+        self.assertEqual((await welcome.landing(self.bot, 21))[0], welcome.INTRO)
+
+    async def test_question(self):
+        from modules import market_questions as q
+        self.assertEqual(q.requested_symbol("Почему сегодня падает NVIDIA?"), "NVDA")
+        self.assertEqual(q.requested_symbol("Что с NVDA и AAPL?"), "")
+        self.assertEqual(q.requested_symbol("AAPL"), "")
+        now = datetime.now(timezone.utc)
+        bars = [{"session_date": (now - timedelta(days=1)).date().isoformat(), "close": 100},
+                {"session_date": now.date().isoformat(), "close": 101}]
+        data = {"source": "A&B", "interval": "1d", "bars": bars}
+        self.archive.return_value = [self.story()]
+        with patch.object(q.miniapp_market, "terminal_history", return_value=data):
+            self.assertTrue(await q.answer(self.message, "Что с NVIDIA?"))
+            text = self.message.reply_text.await_args.args[0]
+            self.assertIn("+1,00%", text)
+            self.assertIn("A&amp;B", text)
+            self.assertNotIn("Новости", text)
+            self.assertNotIn(r"\n", text)
+            self.assertIn("asset_NVDA", str(self.message.reply_text.await_args))
+            await q.answer(self.message, "Что с Apple?")
+            self.assertIn("не установлена", self.message.reply_text.await_args.args[0])
+            bars[-1]["session_date"] = "2001-01-01"
+            self.assertIn("недоступно", await q.movement("NVDA"))
 
     async def test_pulse(self):
         self.archive.return_value = [self.story("Среднее", "medium"), self.story(), self.story()]
