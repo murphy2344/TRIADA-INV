@@ -20,7 +20,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.archive = self.enterContext(patch.object(welcome.storage, "get_recent_news", AsyncMock(return_value=[])))
         self.bot = Obj(username="test_bot", get_chat=AsyncMock(return_value=Obj(username="test_group")))
         self.context = Obj(args=[], bot=self.bot)
-        self.message = Obj(reply_photo=AsyncMock(), reply_text=AsyncMock(), chat=Obj(type="private"), reply_markup=None)
+        self.message = Obj(reply_photo=AsyncMock(), reply_text=AsyncMock(), chat=Obj(type="private"), photo=True, reply_markup=None)
         self.user = Obj(id=15, username=None)
         self.update = Obj(message=self.message, effective_user=self.user, effective_chat=self.message.chat)
 
@@ -32,11 +32,11 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         call = self.message.reply_photo.await_args
         self.assertTrue(call.kwargs["photo"].startswith(b"\xff\xd8"))
         self.assertLess(len(call.kwargs["caption"]), 180)
-        terminal, group, tools = call.kwargs["reply_markup"].inline_keyboard
+        terminal, actions = call.kwargs["reply_markup"].inline_keyboard
         self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
         self.assertNotIn("style", terminal[0].to_dict())
-        self.assertEqual(group[0].url, "https://t.me/test_group")
-        self.assertEqual(tools[0].callback_data, "user_tools")
+        self.assertEqual(actions[1].url, "https://t.me/test_group")
+        self.assertEqual(actions[0].callback_data, "user_pulse_0")
 
     def test_monochrome_banner(self):
         with Image.open(BytesIO(welcome.welcome_cover.render())) as banner:
@@ -57,14 +57,14 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.message.reply_photo.side_effect = BadRequest("invalid photo")
         await main.cmd_start(self.update, self.context)
         self.message.reply_text.assert_awaited_once()
-        self.assertIn("user_tools", str(self.message.reply_text.await_args))
+        self.assertIn("user_pulse_0", str(self.message.reply_text.await_args))
 
     async def test_private_forum_offline_archive(self):
         self.bot.get_chat.return_value = Obj(username=None, invite_link="https://t.me/+sensitive")
         self.archive.side_effect = TimeoutError
         self.assertEqual(await welcome.preview(), welcome.EXAMPLE)
         menu = await welcome.home(self.bot)
-        self.assertIn("target=news_latest", menu.inline_keyboard[1][0].web_app.url)
+        self.assertIn("target=news_latest", menu.inline_keyboard[1][1].web_app.url)
         self.assertNotIn("sensitive", str(menu))
         self.assertNotIn("user_admin", str(menu))
         self.assertNotIn("user_admin", str(welcome.tools()))
@@ -74,19 +74,67 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_navigation(self):
         query = Obj(message=self.message, data="user_tools", from_user=self.user,
-                    answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+                    answer=AsyncMock(), edit_message_caption=AsyncMock())
         self.update.callback_query = query
         await main.handle_callback(self.update, self.context)
-        self.assertIn("user_home", str(query.edit_message_reply_markup.await_args))
+        self.assertIn("user_home", str(query.edit_message_caption.await_args))
         query.data = "user_home"
         await main.handle_callback(self.update, self.context)
-        self.assertIn("test_group", str(query.edit_message_reply_markup.await_args))
+        self.assertIn("test_group", str(query.edit_message_caption.await_args))
         query.data = "user_admin"
         await main.handle_callback(self.update, self.context)
         self.message.reply_text.assert_not_awaited()
         self.user.id = 45
         await main.handle_callback(self.update, self.context)
         self.assertIn("admin_status", str(self.message.reply_text.await_args))
+
+    def story(self, title="Новости & рынок", level="high"):
+        return dict(status="published", title=title, source="Источник", url="https://example.org/a",
+                    published_at=datetime.now(timezone.utc).isoformat(),
+                    analysis=dict(source_reliability="confirmed", impact_level=level,
+                                  ticker="AAPL", impact_text="Влияние на спрос < 10%"))
+
+    async def test_pulse(self):
+        self.archive.return_value = [self.story("Среднее", "medium"), self.story(), self.story()]
+        query = Obj(message=self.message, data="user_pulse_0", from_user=self.user,
+                    answer=AsyncMock(), edit_message_caption=AsyncMock(), edit_message_text=AsyncMock())
+        self.update.callback_query = query
+        await main.handle_callback(self.update, self.context)
+        result = query.edit_message_caption.await_args.kwargs
+        self.assertIn("1 из 2", result["caption"])
+        self.assertIn("Новости &amp; рынок", result["caption"])
+        self.assertIn("&lt; 10%", result["caption"])
+        self.assertIn("МСК", result["caption"])
+        self.assertIn("target=asset_AAPL", str(result["reply_markup"]))
+        self.assertIn("user_pulse_1", str(result["reply_markup"]))
+        query.data = "user_pulse_1"
+        self.message.photo = False
+        await main.handle_callback(self.update, self.context)
+        self.assertIn("Среднее", query.edit_message_text.await_args.args[0])
+        self.message.reply_text.assert_not_awaited()
+        query.message.chat.type = "group"
+        await main.handle_callback(self.update, self.context)
+        self.assertEqual(self.archive.await_count, 2)
+
+    async def test_empty_pulse(self):
+        for error in (None, TimeoutError):
+            self.archive.side_effect = error
+            text, menu = await welcome.pulse(4)
+            self.assertIn("Пример", text)
+            self.assertIn("user_tools", str(menu))
+            self.assertIn("user_home", str(menu))
+            self.assertIn("Обновить", str(menu))
+
+    def test_pulse_filters(self):
+        now = datetime.now(timezone.utc)
+        row = self.story()
+        cases = [row | dict(status="draft"), row | dict(url="bad"),
+                 row | dict(published_at=(now-timedelta(hours=25)).isoformat()),
+                 row | dict(published_at=(now+timedelta(hours=1)).isoformat())]
+        for change in (dict(source_reliability="rumor"), dict(source_reliability="partial"),
+                       dict(impact_level="low"), dict(impact_text="")):
+            cases.append(row | dict(analysis=row["analysis"] | change))
+        self.assertEqual(welcome.pulse_cards(cases, now), [])
 
     async def test_group_and_asset(self):
         self.message.chat.type = "supergroup"

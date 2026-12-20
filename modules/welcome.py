@@ -16,8 +16,8 @@ from modules import welcome_cover, editorial, forum_topics, miniapp_menu, storag
 logger = logging.getLogger(__name__)
 INTRO = (
     "<b>Что движет рынками?</b>\n\n"
-    "В группе ИИ объясняет, как новости могут повлиять на акции, валюты и сырьё.\n\n"
-    "В терминале — графики, отчётность компаний и ваш портфель."
+    "В «Пульсе» ИИ объясняет, как события могут повлиять на акции, валюты и сырьё.\n\n"
+    "Для быстрого поиска отправьте тикер, например <code>AAPL</code>."
 )
 EXAMPLE = (
     "<b>Пример разбора</b>\n"
@@ -82,33 +82,127 @@ async def preview():
         return EXAMPLE
 
 
+def pulse_cards(rows, now):
+    """Select up to five distinct published stories. Never infer a price move."""
+    candidates = []
+    for row in rows:
+        analysis = row.get("analysis")
+        if not isinstance(analysis, dict) or analysis.get("source_reliability") != "confirmed":
+            continue
+        level = analysis.get("impact_level")
+        if level not in ("high", "medium") or row.get("status") != "published":
+            continue
+        stamp = row.get("published_at")
+        try:
+            age = now - datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if not timedelta() <= age <= timedelta(days=1):
+            continue
+        title = editorial._text(row.get("title"), 125)
+        impact = editorial._text(analysis.get("impact_text"), 290)
+        source = editorial._text(row.get("source"), 48)
+        link = editorial.source_link(source, row.get("url"))
+        if (not title or not source or not link.startswith("<a ") or not re.search("[А-Яа-яЁё]{3,}", impact)
+                or title == impact or title.endswith("…") or impact.endswith("…")):
+            continue
+        symbols = []
+        affected = analysis.get("affected_assets")
+        for value in [analysis.get("ticker"), *(affected if isinstance(affected, list) else [])]:
+            symbol = miniapp_menu.valid_symbol(value) if isinstance(value, str) else ""
+            if symbol and symbol not in ("NONE", "NULL", "NAN") and symbol not in symbols:
+                symbols.append(symbol)
+        lines = [f"<b>{html.escape(title)}</b>"]
+        if symbols:
+            lines.append(" · ".join(editorial.asset_label(s) for s in symbols[:3]))
+        lines.append(f"\n<b>Оценка ИИ</b>\n{html.escape(impact)}")
+        watch = editorial._watch(analysis)
+        if watch and not watch.endswith("…"):
+            lines.append(f"\n<b>Дальше</b> · {watch}")
+        lines.append(f"\n{link} · {editorial.source_time(stamp)}")
+        candidates.append((level != "high", age, title.casefold(), "\n".join(lines), symbols))
+    cards = {}
+    for _, _, key, text, symbols in sorted(candidates, key=lambda x: x[:2]):
+        cards.setdefault(key, (text, symbols))
+    return list(cards.values())[:5]
+
+
+async def load_cards():
+    rows = await asyncio.wait_for(storage.get_recent_news(limit=50, hours=24), timeout=2)
+    return pulse_cards(rows, datetime.now(timezone.utc))
+
+
+async def pulse(index):
+    try:
+        cards = await load_cards()
+    except Exception as exc:
+        logger.warning("Pulse archive unavailable (%s)", type(exc).__name__)
+        cards = []
+        text = "Не удалось загрузить разборы. Попробуйте ещё раз."
+    else:
+        text = "За последние 24 часа нет подтверждённых разборов высокой или средней значимости."
+    keyboard = []
+    if cards:
+        index %= len(cards)
+        story, symbols = cards[index]
+        text = f"<b>Пульс рынка</b>  ·  {index + 1} из {len(cards)}\n\n{story}"
+        asset = (miniapp_menu.launch_button(f"Открыть {symbols[0]}", f"asset_{symbols[0]}")
+                 if symbols else miniapp_menu.launch_button("Открыть терминал"))
+        if asset:
+            keyboard.append([asset])
+    else:
+        text = "<b>Пульс рынка</b>\n\n" + text + "\n\n" + EXAMPLE
+    next_button = (Button("Далее", callback_data=f"user_pulse_{(index + 1) % len(cards)}")
+                   if len(cards) > 1 else Button("Обновить", callback_data="user_pulse_0"))
+    keyboard.append([Button("Инструменты", callback_data="user_tools"), next_button])
+    keyboard.append([Button("На главную", callback_data="user_home")])
+    return text, InlineKeyboardMarkup(keyboard)
+
+
+async def navigate(query, bot, admin):
+    if query.data == "user_tools":
+        text, menu = "<b>Мои инструменты</b>\n\nВыберите действие или отправьте тикер.", tools(admin)
+    elif query.data == "user_home":
+        text, menu = INTRO, await home(bot)
+    else:
+        text, menu = await pulse(int(query.data[-1]))
+    try:
+        if query.message.photo:
+            await query.edit_message_caption(caption=text, parse_mode="HTML", reply_markup=menu)
+        else:
+            await query.edit_message_text(text, parse_mode="HTML", reply_markup=menu,
+                                          disable_web_page_preview=True)
+    except BadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
+
+
 async def home(bot):
     group = await group_url(bot)
     terminal = miniapp_menu.launch_button("Открыть терминал")
-    news = (Button("Новости и аналитика", url=group) if group
-            else miniapp_menu.launch_button("Новости в терминале", "news_latest"))
-    rows = [[button] for button in (terminal, news) if button]
-    rows.append([Button("Мои инструменты", callback_data="user_tools")])
-
+    news = (Button("Аналитика", url=group) if group
+            else miniapp_menu.launch_button("Новости", "news_latest"))
+    rows = [[terminal]] if terminal else []
+    rows.append([Button("Пульс рынка", callback_data="user_pulse_0"),
+                 news or Button("Инструменты", callback_data="user_tools")])
     return InlineKeyboardMarkup(rows)
 
 
 async def send(message, bot):
     menu = await home(bot)
-    caption = INTRO if any(b.url for row in menu.inline_keyboard for b in row) else INTRO.replace("В группе ИИ", "ИИ")
     try:
         cover = await asyncio.to_thread(welcome_cover.render)
     except Exception as exc:
         logger.warning("Welcome cover unavailable (%s)", type(exc).__name__)
     else:
         try:
-            await message.reply_photo(photo=cover, caption=caption, parse_mode="HTML", reply_markup=menu)
+            await message.reply_photo(photo=cover, caption=INTRO, parse_mode="HTML", reply_markup=menu)
             logger.info("WELCOME start cover=sent")
             return
         except BadRequest:
             # Retry only on explicit rejection. A timeout may already have delivered the photo.
             logger.warning("Telegram rejected welcome photo")
-    await message.reply_text(caption, parse_mode="HTML", reply_markup=menu)
+    await message.reply_text(INTRO, parse_mode="HTML", reply_markup=menu)
 
 
 def tools(admin=False):
