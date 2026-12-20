@@ -14,7 +14,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from config.config import (BOT_TOKEN, ADMIN_USERNAME, ADMIN_ID, CHANNEL_ID, GROUP_CHAT_ID, GEMINI_MODEL, GEMINI_FALLBACK_MODEL, GROQ_MODEL)
-from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands, miniapp_menu
+from modules import failover, pipeline, storage, dedup, db_compat, forum_topics, telegram_monitor, user_commands, bot_commands, miniapp_menu, welcome
 from modules import operations, ops_events
 from modules.miniapp_api import register_miniapp_routes
 from modules.scheduler import build_scheduler
@@ -190,38 +190,27 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
       if ticker:
           await show_asset_summary(update, ticker)
           return
-  user = update.effective_user
-  is_admin = (user.username == ADMIN_USERNAME) or (str(user.id) == str(ADMIN_ID))
+  if update.effective_chat.type != "private":
+      from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+      button = InlineKeyboardButton("Открыть в личном чате", url=f"https://t.me/{context.bot.username}?start=home")
+      await update.message.reply_text("TRIADA INVESTING", reply_markup=InlineKeyboardMarkup([[button]]))
+      return
 
-  # Debug logging
-  logger.info(f"User {user.id} (@{user.username}) - is_admin: {is_admin}, ADMIN_USERNAME: {ADMIN_USERNAME}, ADMIN_ID: {ADMIN_ID}")
+  story, menu = await asyncio.gather(welcome.preview(), welcome.home(context.bot, menu_admin(update.effective_user)))
+  await update.message.reply_text(
+      welcome.INTRO + "\n\n" + story, parse_mode="HTML", disable_web_page_preview=True, reply_markup=menu,
+  )
+  logger.info("WELCOME start preview=%s", "example" if story == welcome.EXAMPLE else "news")
 
-  if is_admin:
-      text = (
-          "🤖 <b>TRIADA INVESTING Bot — Admin Panel</b>\n\n"
-          "<b>📊 Персональные команды:</b>\n"
-          "/portfolio — ваш портфель\n"
-          "/add TICKER кол-во цена — добавить позицию\n"
-          "/remove TICKER — удалить позицию\n"
-          "/analyze — анализ портфеля (риски, диверсификация)\n"
-          "/compare AAPL MSFT GOOGL — сравнить тикеры\n"
-          "/backtest buy AAPL 2020-01-01 10000 — бэктест сделки\n"
-          "/news — новости по вашему watchlist\n"
-          "/ideas — AI торговые идеи (персональные)\n"
-          "/fundamentals AAPL — фундаментальный анализ\n"
-          "/peers TSLA — сравнение с конкурентами\n"
-          "/analysts NVDA — мнение аналитиков\n"
-          "/alert TICKER цена — установить алерт\n"
-          "/smartalert — умный алерт (breakout, RSI, volume)\n"
-          "/delalert ID — удалить алерт\n"
-          "/watch — показать watchlist\n"
-          "/unwatch TICKER — удалить из watchlist\n"
-          "/chart TICKER — график\n"
-          "/stats TICKER — статистика\n\n"
-          "<b>🔧 Служебные команды:</b>\n"
-          "Используйте кнопки ниже ↓"
-      )
 
+def menu_admin(user):
+  if ADMIN_ID:
+      return str(user.id) == str(ADMIN_ID)
+  return bool(ADMIN_USERNAME and user.username == ADMIN_USERNAME)
+
+
+async def show_admin_panel(message):
+      text = "<b>Управление TRIADA</b>"
       # Admin control buttons
       from telegram import InlineKeyboardButton, InlineKeyboardMarkup
       keyboard = [
@@ -248,37 +237,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
           [InlineKeyboardButton("📺 Каналы", callback_data="admin_channels")],
       ]
 
-      miniapp_button = miniapp_menu.launch_button()
-      if miniapp_button and update.effective_chat.type == "private":
-          keyboard.insert(0, [miniapp_button])
-
-      await update.message.reply_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard))
-  else:
-      text = (
-          "👋 <b>Добро пожаловать в TRIADA INVESTING Bot!</b>\n\n"
-          "🎯 <b>Ваш личный трейдинг-терминал в Telegram</b>\n\n"
-          "💡 Все инструменты для анализа рынка в одном месте:\n"
-          "• Фундаментальный анализ компаний\n"
-          "• AI торговые идеи и сигналы\n"
-          "• Управление портфелем и алерты\n"
-          "• Новости и аналитика в реальном времени\n\n"
-          "👇 <b>Выберите действие:</b>"
-      )
-
-      # User interactive buttons
-      from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-      keyboard = [
-          [InlineKeyboardButton("Найти актив", callback_data="user_find"),
-           InlineKeyboardButton("Алерты", callback_data="user_alerts")],
-          [InlineKeyboardButton("Новости", callback_data="user_news"),
-           InlineKeyboardButton("Все команды", callback_data="user_help")],
-      ]
-
-      miniapp_button = miniapp_menu.launch_button()
-      if miniapp_button and update.effective_chat.type == "private":
-          keyboard.insert(0, [miniapp_button])
-
-      await update.message.reply_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard))
+      await message.reply_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard))
 
 
 @admin_only
@@ -648,6 +607,18 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if data.startswith("user_"):
       await query.answer()
 
+      if data in {"user_tools", "user_home", "user_admin"}:
+          if not query.message or query.message.chat.type != "private":
+              return
+          if data == "user_admin":
+              if menu_admin(user):
+                  await show_admin_panel(query.message)
+              return
+          menu = welcome.tools() if data == "user_tools" else await welcome.home(context.bot, menu_admin(user))
+          if menu != query.message.reply_markup:
+              await query.edit_message_reply_markup(reply_markup=menu)
+          return
+
       if data == "user_find":
           await query.message.reply_text("Отправьте тикер, например NVDA или BTC-USD.")
           return
@@ -820,12 +791,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
   # Admin button handlers
   if data.startswith("admin_"):
-      # Check if user is admin
-      logger.info(f"Admin button pressed by user.id={user.id}, user.username={user.username}")
-      logger.info(f"Config: ADMIN_ID={ADMIN_ID}, ADMIN_USERNAME={ADMIN_USERNAME}")
-      is_admin = (user.username == ADMIN_USERNAME) or (str(user.id) == str(ADMIN_ID))
-      logger.info(f"is_admin={is_admin}")
-      if not is_admin:
+      if not menu_admin(user):
           await query.answer("❌ Доступно только администратору", show_alert=True)
           return
 
@@ -1068,6 +1034,8 @@ async def main():
 
       topic_ids = await forum_topics.ensure_topics_exist(application.bot, GROUP_CHAT_ID)
       forum_topics.set_topic_ids(topic_ids)
+      logger.info("WELCOME group_link=%s terminal=%s", bool(await welcome.group_url(application.bot)),
+                  bool(miniapp_menu.miniapp_url()))
       logger.info("Forum topics initialized: %s", topic_ids)
 
       # Start scheduled publishing only after this process owns polling.
