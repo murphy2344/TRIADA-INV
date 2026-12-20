@@ -184,6 +184,12 @@ async def show_asset_summary(update: Update, ticker: str):
   await update.effective_message.reply_text(text, parse_mode="HTML", reply_markup=markup)
 
 
+async def cmd_tools(update: Update, context: ContextTypes.DEFAULT_TYPE):
+  if update.effective_chat.type == "private":
+      await update.message.reply_text("<b>Мои инструменты</b>", parse_mode="HTML",
+                                      reply_markup=welcome.tools(menu_admin(update.effective_user)))
+
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if update.effective_chat.type == "private" and context.args:
       ticker = miniapp_menu.start_asset(context.args[0])
@@ -603,7 +609,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if data.startswith("user_"):
       await query.answer()
 
-      if data in {"user_tools", "user_home", "user_admin", "user_preview"}:
+      if data in {"user_tools", "user_home", "user_admin", "user_preview"} or data in {f"user_pulse_{i}" for i in range(5)}:
           if not query.message or query.message.chat.type != "private":
               return
           if data == "user_admin":
@@ -613,9 +619,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
           if data == "user_preview":
               await query.message.reply_text(await welcome.preview(), parse_mode="HTML", disable_web_page_preview=True)
               return
-          menu = welcome.tools(menu_admin(user)) if data == "user_tools" else await welcome.home(context.bot)
-          if menu != query.message.reply_markup:
-              await query.edit_message_reply_markup(reply_markup=menu)
+          await welcome.navigate(query, context.bot, menu_admin(user))
           return
 
       if data == "user_find":
@@ -953,6 +957,7 @@ async def main():
 
   application = ApplicationBuilder().token(BOT_TOKEN).build()
 
+  application.add_handler(CommandHandler("tools", cmd_tools))
   application.add_handler(CommandHandler("start",    cmd_start))
   application.add_handler(CommandHandler("status",   cmd_status))
   application.add_handler(CommandHandler("test",     cmd_test))
@@ -1050,6 +1055,10 @@ async def main():
       scheduler.start()
       shutdown.callback(scheduler.shutdown, wait=False)
       logger.info("Scheduler started with all jobs (misfire_grace_time=600s)")
+      try:
+          logger.info("WELCOME pulse cards=%d", len(await welcome.load_cards()))
+      except Exception as exc:
+          logger.warning("WELCOME pulse check unavailable (%s)", type(exc).__name__)
       if admin_id:
           ops = operations.Monitor(application.bot, admin_id, scheduler)
           application.bot_data["operations"] = ops

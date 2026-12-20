@@ -13,6 +13,7 @@ async def setup_bot_commands(bot, admin_id: str):
         # Commands for regular users
         user_commands = [
             BotCommand("start", "Начать работу с ботом"),
+            BotCommand("tools", "Мои инструменты"),
             BotCommand("portfolio", "Показать портфель"),
             BotCommand("add", "Добавить позицию (TICKER кол-во цена)"),
             BotCommand("remove", "Удалить позицию"),
@@ -35,7 +36,8 @@ async def setup_bot_commands(bot, admin_id: str):
 
         # Commands for admin (personal + admin management)
         admin_commands = [
-            BotCommand("start", "Панель управления ботом"),
+            BotCommand("start", "Главная"),
+            BotCommand("tools", "Мои инструменты"),
             BotCommand("portfolio", "Показать портфель"),
             BotCommand("add", "Добавить позицию (TICKER кол-во цена)"),
             BotCommand("remove", "Удалить позицию"),
