@@ -9,13 +9,14 @@ from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton as Button, InlineKeyboardMarkup
 
-from modules import editorial, forum_topics, miniapp_menu, storage
+from telegram.error import BadRequest
+
+from modules import welcome_cover, editorial, forum_topics, miniapp_menu, storage
 
 logger = logging.getLogger(__name__)
 INTRO = (
-    "<b>TRIADA INVESTING</b>\n\n"
-    "ИИ разбирает финансовые новости и объясняет, как они могут повлиять "
-    "на акции, валюты и сырьё. Решения принимаете вы."
+    "<b>Терминал</b> — графики, показатели компаний и ваш портфель.\n\n"
+    "<b>Аналитика</b> — ИИ разбирает новости и объясняет, как они могут повлиять на цены."
 )
 EXAMPLE = (
     "<b>Пример разбора</b>\n"
@@ -80,26 +81,47 @@ async def preview():
         return EXAMPLE
 
 
-async def home(bot, admin):
+async def home(bot):
     group = await group_url(bot)
     terminal = miniapp_menu.launch_button("Открыть терминал")
-    news = (Button("Новости и аналитика · Группа", url=group) if group
+    if terminal:
+        terminal = Button(terminal.text, web_app=terminal.web_app, api_kwargs={"style": "primary"})
+    news = (Button("Читать аналитику в группе", url=group) if group
             else miniapp_menu.launch_button("Новости и аналитика", "news_latest"))
     rows = [[button] for button in (terminal, news) if button]
     rows.append([Button("Личные инструменты", callback_data="user_tools")])
-    if admin:
-        rows.append([Button("Управление", callback_data="user_admin")])
+
     return InlineKeyboardMarkup(rows)
 
 
-def tools():
+async def send(message, bot):
+    menu = await home(bot)
+    try:
+        cover = await asyncio.to_thread(welcome_cover.render)
+    except Exception as exc:
+        logger.warning("Welcome cover unavailable (%s)", type(exc).__name__)
+    else:
+        try:
+            await message.reply_photo(photo=cover, caption=INTRO, parse_mode="HTML", reply_markup=menu)
+            logger.info("WELCOME start cover=sent")
+            return
+        except BadRequest:
+            # Retry only on explicit rejection. A timeout may already have delivered the photo.
+            logger.warning("Telegram rejected welcome photo")
+    await message.reply_text("<b>Что движет рынками?</b>\n\n" + INTRO, parse_mode="HTML", reply_markup=menu)
+
+
+def tools(admin=False):
     pairs = (
         (("Найти актив", "find"), ("Графики", "charts")),
         (("Портфель", "portfolio"), ("Наблюдение", "watchlist")),
         (("Алерты", "alerts"), ("Мои новости", "news")),
         (("Сравнение", "compare"), ("Отчётность", "fundamentals")),
         (("Все команды", "help"), ("Обратная связь", "feedback")),
-        (("Назад", "home"),),
+        (("Разбор новости", "preview"),),
     )
+    if admin:
+        pairs += ((("Управление", "admin"),),)
+    pairs += ((("Назад", "home"),),)
     return InlineKeyboardMarkup([[Button(label, callback_data="user_" + action)
                                   for label, action in pair] for pair in pairs])

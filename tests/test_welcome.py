@@ -1,4 +1,5 @@
 import os
+from telegram.error import BadRequest
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as Obj
@@ -17,28 +18,40 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.archive = self.enterContext(patch.object(welcome.storage, "get_recent_news", AsyncMock(return_value=[])))
         self.bot = Obj(username="test_bot", get_chat=AsyncMock(return_value=Obj(username="test_group")))
         self.context = Obj(args=[], bot=self.bot)
-        self.message = Obj(reply_text=AsyncMock(), chat=Obj(type="private"), reply_markup=None)
+        self.message = Obj(reply_photo=AsyncMock(), reply_text=AsyncMock(), chat=Obj(type="private"), reply_markup=None)
         self.user = Obj(id=15, username=None)
         self.update = Obj(message=self.message, effective_user=self.user, effective_chat=self.message.chat)
 
     async def test_private(self):
         await main.cmd_start(self.update, self.context)
-        self.message.reply_text.assert_awaited_once()
-        call = self.message.reply_text.await_args
-        self.assertIn(welcome.EXAMPLE, call.args[0])
+        self.message.reply_photo.assert_awaited_once()
+        self.message.reply_text.assert_not_awaited()
+        self.archive.assert_not_called()
+        call = self.message.reply_photo.await_args
+        self.assertTrue(call.kwargs["photo"].startswith(b"\xff\xd8"))
+        self.assertLess(len(call.kwargs["caption"]), 180)
         terminal, group, tools = call.kwargs["reply_markup"].inline_keyboard
         self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
+        self.assertEqual(terminal[0].to_dict()["style"], "primary")
         self.assertEqual(group[0].url, "https://t.me/test_group")
         self.assertEqual(tools[0].callback_data, "user_tools")
+
+    async def test_photo_rejected(self):
+        self.message.reply_photo.side_effect = BadRequest("invalid photo")
+        await main.cmd_start(self.update, self.context)
+        self.message.reply_text.assert_awaited_once()
+        self.assertIn("user_tools", str(self.message.reply_text.await_args))
 
     async def test_private_forum_offline_archive(self):
         self.bot.get_chat.return_value = Obj(username=None, invite_link="https://t.me/+sensitive")
         self.archive.side_effect = TimeoutError
         self.assertEqual(await welcome.preview(), welcome.EXAMPLE)
-        menu = await welcome.home(self.bot, True)
+        menu = await welcome.home(self.bot)
         self.assertIn("target=news_latest", menu.inline_keyboard[1][0].web_app.url)
         self.assertNotIn("sensitive", str(menu))
-        self.assertEqual(menu.inline_keyboard[-1][0].callback_data, "user_admin")
+        self.assertNotIn("user_admin", str(menu))
+        self.assertNotIn("user_admin", str(welcome.tools()))
+        self.assertIn("user_admin", str(welcome.tools(True)))
         os.environ["TRIADA_GROUP_URL"] = "https://t.me/+explicit_link"
         self.assertEqual(await welcome.group_url(self.bot), os.environ["TRIADA_GROUP_URL"])
 
