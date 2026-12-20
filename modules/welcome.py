@@ -132,7 +132,11 @@ async def load_cards():
     return pulse_cards(rows, datetime.now(timezone.utc))
 
 
-async def pulse(index):
+def group_button(url):
+    return Button("ТГ-группа", url=url)
+
+
+async def pulse(index, group=""):
     try:
         cards = await load_cards()
     except Exception as exc:
@@ -155,7 +159,10 @@ async def pulse(index):
     next_button = (Button("Далее", callback_data=f"user_pulse_{(index + 1) % len(cards)}")
                    if len(cards) > 1 else Button("Обновить", callback_data="user_pulse_0"))
     keyboard.append([Button("Инструменты", callback_data="user_tools"), next_button])
-    keyboard.append([Button("На главную", callback_data="user_home")])
+    navigation = [Button("На главную", callback_data="user_home")]
+    if group:
+        navigation.append(group_button(group))
+    keyboard.append(navigation)
     return text, InlineKeyboardMarkup(keyboard)
 
 
@@ -165,7 +172,7 @@ async def navigate(query, bot, admin):
     elif query.data == "user_home":
         text, menu = INTRO, await home(bot)
     else:
-        text, menu = await pulse(int(query.data[-1]))
+        text, menu = await pulse(int(query.data[-1]), await group_url(bot))
     try:
         if query.message.photo:
             await query.edit_message_caption(caption=text, parse_mode="HTML", reply_markup=menu)
@@ -180,7 +187,7 @@ async def navigate(query, bot, admin):
 async def home(bot):
     group = await group_url(bot)
     terminal = miniapp_menu.launch_button("Открыть терминал")
-    news = (Button("Аналитика", url=group) if group
+    news = (group_button(group) if group
             else miniapp_menu.launch_button("Новости", "news_latest"))
     rows = [[terminal]] if terminal else []
     rows.append([Button("Пульс рынка", callback_data="user_pulse_0"),

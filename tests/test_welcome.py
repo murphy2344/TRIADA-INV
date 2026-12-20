@@ -35,6 +35,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         terminal, actions = call.kwargs["reply_markup"].inline_keyboard
         self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
         self.assertNotIn("style", terminal[0].to_dict())
+        self.assertEqual(actions[1].text, "ТГ-группа")
         self.assertEqual(actions[1].url, "https://t.me/test_group")
         self.assertEqual(actions[0].callback_data, "user_pulse_0")
 
@@ -66,6 +67,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         menu = await welcome.home(self.bot)
         self.assertIn("target=news_latest", menu.inline_keyboard[1][1].web_app.url)
         self.assertNotIn("sensitive", str(menu))
+        self.assertNotIn("ТГ-группа", str(menu))
         self.assertNotIn("user_admin", str(menu))
         self.assertNotIn("user_admin", str(welcome.tools()))
         self.assertIn("user_admin", str(welcome.tools(True)))
@@ -101,6 +103,8 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.update.callback_query = query
         await main.handle_callback(self.update, self.context)
         result = query.edit_message_caption.await_args.kwargs
+        group = result["reply_markup"].inline_keyboard[-1][-1]
+        self.assertEqual((group.text, group.url), ("ТГ-группа", "https://t.me/test_group"))
         self.assertIn("1 из 2", result["caption"])
         self.assertIn("Новости &amp; рынок", result["caption"])
         self.assertIn("&lt; 10%", result["caption"])
