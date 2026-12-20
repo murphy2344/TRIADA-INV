@@ -133,11 +133,11 @@ async def install_avatar(bot):
     from telegram import InputProfilePhotoStatic
     from modules import failover
 
-    key = f"platinum_avatar_v1_{bot.id}"
+    key = f"white_avatar_v1_{bot.id}"
     if await storage.get_meta(key) or failover.modes.get("bot_meta") != "primary":
         return
     logo = Path(__file__).resolve().parents[1] / "artifacts/miniapp/src/triada-logo.jpeg"
     photo = InputProfilePhotoStatic(logo.read_bytes())
     if await bot.set_my_profile_photo(photo=photo):
         await storage.set_meta(key, "installed")
-        logger.info("WELCOME platinum avatar installed")
+        logger.info("WELCOME white avatar installed")

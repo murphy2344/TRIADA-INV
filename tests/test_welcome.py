@@ -122,7 +122,7 @@ class AvatarTests(unittest.IsolatedAsyncioTestCase):
             await welcome.install_avatar(bot)
             await welcome.install_avatar(bot)
             bot.set_my_profile_photo.assert_awaited_once()
-            save.assert_awaited_once_with("platinum_avatar_v1_15", "installed")
+            save.assert_awaited_once_with("white_avatar_v1_15", "installed")
 
     async def test_no_upload_in_reserve(self):
         bot = Obj(id=15, set_my_profile_photo=AsyncMock())
