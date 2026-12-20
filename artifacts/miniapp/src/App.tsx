@@ -721,7 +721,7 @@ function HistoryScreen({ data }: { data: TrackRecordData | null }) {
 }
 
 function LockedScreen({ invalid = false }: { invalid?: boolean }) {
-  return <main className="locked"><TriangleLogo/><h1>{invalid ? "Не удалось подтвердить сессию" : "Откройте TRIADA-INV в Telegram"}</h1><p>{invalid ? "Закройте Mini App и откройте его заново через бота TRIADA-INV." : "Авторизация и доступ к персональным данным выполняются только через защищённый запуск Mini App."}</p><ShieldCheck size={22}/></main>;
+  return <main className="locked"><TriangleLogo/><h1>{invalid ? "Не удалось подтвердить сессию" : "Откройте TRIADA в Telegram"}</h1><p>{invalid ? "Закройте Mini App и откройте его заново через бота TRIADA INVESTING." : "Авторизация и доступ к персональным данным выполняются только через защищённый запуск Mini App."}</p><ShieldCheck size={22}/></main>;
 }
 
 function App() {
