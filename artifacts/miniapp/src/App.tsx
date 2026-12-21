@@ -1,3 +1,4 @@
+import { EdgeBack } from "./EdgeBack";
 import FuturesChart, { futuresContract } from "./FuturesChart";
 import { PilotPanel, usePilot } from "./Pilot";
 import { SectorHeatmap } from "./SectorHeatmap";
@@ -27,7 +28,7 @@ import { MarketTicker, tickerExtraSymbols, tickerOrder } from "./MarketTicker";
 import { Sparkline } from "./Sparkline";
 import { EditionReport, sectorLabel } from "./EditionReport";
 import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
-import { MarketDirectory, findInstrument } from "./MarketDirectory";
+import { MarketDirectory, findInstrument, type DirectoryState } from "./MarketDirectory";
 import { SessionSplash } from "./SessionSplash";
 import { MarketSessions, useExchangeWindows } from "./MarketSessions";
 import { useNews } from "./useNews";
@@ -911,13 +912,61 @@ function App() {
     };
   }, [authStatus, initData, preview, screen]);
 
-  useLayoutEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [screen, marketDetail, selectedTicker]);
+  const route = { screen, marketDetail, selectedTicker, assetPeriod, initialEdition, groupOrigin, alertTicker };
+  const directory = useRef<DirectoryState | null>(null);
+  const trail = useRef<Array<typeof route & { scroll: number }>>([]);
+  const restore = useRef(0);
+  const detail = screen === "markets" && marketDetail;
+  const remember = () => {
+    trail.current.push({ ...route, scroll: window.scrollY });
+    if (trail.current.length > 32) trail.current.shift();
+  };
+  const back = () => {
+    const dialog = document.querySelector("dialog[open]");
+    if (dialog) {
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      return;
+    }
+    const previous = trail.current.pop();
+    restore.current = previous?.scroll ?? 0;
+    if (!previous) {
+      setMarketDetail(false);
+      setScreen(detail ? "markets" : screen === "group" ? groupOrigin : "home");
+      return;
+    }
+    if (previous.selectedTicker !== selectedTicker) setAsset(null);
+    setSelectedTicker(previous.selectedTicker);
+    setAssetPeriod(previous.assetPeriod);
+    setMarketDetail(previous.marketDetail);
+    setInitialEdition(previous.initialEdition);
+    setGroupOrigin(previous.groupOrigin);
+    setAlertTicker(previous.alertTicker);
+    setScreen(previous.screen);
+  };
+  useLayoutEffect(() => {
+    window.scrollTo({ top: restore.current, behavior: "instant" });
+    restore.current = 0;
+  }, [screen, marketDetail, selectedTicker]);
+  const backAction = useRef(back);
+  useLayoutEffect(() => { backAction.current = back; });
+  const canGoBack = screen !== "home" && splashFinished && authStatus === "ready";
+  useEffect(() => {
+    const button = webApp?.BackButton;
+    if (!button || !canGoBack) return;
+    const run = () => backAction.current();
+    button.onClick(run);
+    button.show();
+    return () => { button.offClick(run); button.hide(); };
+  }, [canGoBack, webApp]);
 
   if (!webApp?.initData && !preview) return <LockedScreen />;
   if (authStatus === "failed") return <LockedScreen invalid />;
   if (!splashFinished) return <SessionSplash ready={authStatus === "ready"} onComplete={setSplashFinished} />;
 
   const open = (next: Screen) => {
+    if (next === "home") trail.current = [];
+    else if (next !== screen) remember();
+    else if (detail) trail.current = [];
     if (next === "markets") setMarketDetail(false);
     if (next === "alerts") setAlertTicker(null);
     setScreen(next);
@@ -928,6 +977,7 @@ function App() {
     open("group");
   };
   const selectAsset = (ticker: string) => {
+    if (!detail || ticker !== selectedTicker) remember();
     if (ticker !== selectedTicker) setAsset(null);
     setAssetPeriod("1d");
     setSelectedTicker(ticker);
@@ -989,14 +1039,17 @@ function App() {
           : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} initData={initData} exchanges={exchanges} selectAsset={selectAsset}/>}
         {screen === "markets" && <>
           <div hidden={marketDetail}>
-            <MarketDirectory initData={initData} preview={preview} active={!marketDetail}
+            <MarketDirectory memory={directory} initData={initData} preview={preview} active={!marketDetail}
               saved={preview ? previewFavorites : overview?.watchlist ?? []} canSave={preview || overview != null}
               onFavorite={changeFavorite} onSelect={selectAsset} onAnalytics={() => open("analytics")}/>
           </div>
           {marketDetail && <MarketsScreen key={selectedTicker}
             asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : previewTickerAsset)} ticker={selectedTicker}
-            period={assetPeriod} loading={assetLoading} onBack={() => setMarketDetail(false)}
-            onPeriod={setAssetPeriod} openAlerts={() => { setAlertTicker(selectedTicker); setScreen("alerts"); }}
+            period={assetPeriod} loading={assetLoading} onBack={() => {
+              if (trail.current.at(-1)?.screen === "markets" && !trail.current.at(-1)?.marketDetail) back();
+              else open("markets");
+            }}
+            onPeriod={setAssetPeriod} openAlerts={() => { remember(); setAlertTicker(selectedTicker); setScreen("alerts"); }}
             initData={initData} preview={preview} onSelect={selectAsset} stories={stories} onHome={() => { open("home"); window.scrollTo(0, 0); }}/>}
         </>}
         {screen === "news" && <header className="view-heading">
@@ -1004,7 +1057,7 @@ function App() {
           <button className="text-action" onClick={() => openEdition("HOURLY")}>Публикации группы<ChevronRight size={15}/></button>
         </header>}
         {screen === "group" && <GroupEditionsScreen initData={initData} initialEdition={initialEdition}
-          preview={preview} selectAsset={selectAsset} onBack={() => open(groupOrigin)}
+          preview={preview} selectAsset={selectAsset} onBack={back}
           backLabel={groupOrigin === "home" ? "К обзору" : groupOrigin === "analytics" ? "К аналитике" : "К новостям"}/>}
         {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} exchanges={exchanges} onSelect={selectAsset} openPortfolio={() => open("portfolio")} cursor={cursor} paging={paging} loadOlder={refresh}/> :
           <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
@@ -1019,6 +1072,7 @@ function App() {
         {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={preview ? previewTrackRecord : trackRecord}/>}
       </main>
+      {canGoBack && <EdgeBack key={detail ? "asset:" + selectedTicker : "edge:" + screen} back={back}/>}
       <nav className="bottom-nav" style={{ "--tab": nav.findIndex(item => item.id === primary) } as CSSProperties} aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary === id ? "active" : ""} aria-current={primary === id ? "page" : undefined} onClick={() => open(id)} key={id}><Icon size={20} strokeWidth={1.7}/><span>{label}</span></button>)}</nav>
     </div>
   );
