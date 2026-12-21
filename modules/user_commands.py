@@ -1,11 +1,11 @@
 """User commands for personal trading assistant features."""
 import asyncio
 import logging
+import math
+from html import escape
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
-from modules import charting
-
-from modules import storage, charting
+from modules import storage, charting, miniapp_menu
 
 logger = logging.getLogger(__name__)
 
@@ -141,38 +141,71 @@ async def cmd_remove(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("❌ Ошибка при удалении позиции")
 
 
+def _favorite_buttons(tickers):
+    buttons = []
+    for value in tickers:
+        ticker = miniapp_menu.valid_symbol(value)
+        if ticker:
+            button = miniapp_menu.launch_button(ticker, f"alert_{ticker}")
+            if button:
+                buttons.append(button)
+    return [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+
+
+async def show_alerts(update):
+    user_id = update.effective_user.id
+    watched, alerts = await asyncio.gather(storage.get_watchlist(user_id), storage.get_user_alerts(user_id))
+    rows = _favorite_buttons(watched[:12])
+    lines = ["<b>Оповещения по избранному</b>"]
+    if rows:
+        lines.append("Выберите актив и задайте цену в терминале. Оповещение придёт в личный чат.")
+    elif not watched:
+        lines.append("Добавьте актив в избранное, например <code>/watch NVDA</code>.")
+    if not rows or len(watched) > 12:
+        lines.append("Задать цену вручную · <code>/alert NVDA 150</code>")
+    if alerts:
+        lines.append("\n<b>Активные оповещения</b>")
+        for alert in alerts:
+            target = alert.get("target_price")
+            condition = ("выше" if alert.get("direction") == "above" else "ниже")
+            label = f"{condition} {target:g}" if target is not None else "техническое"
+            lines.append(f"{escape(alert['ticker'])} · {label} · №{alert['id']}")
+        lines.append("Удалить · <code>/delalert ID</code>")
+    rows.append([InlineKeyboardButton("Избранное", callback_data="user_watchlist"),
+                 InlineKeyboardButton("Мои новости", callback_data="user_news")])
+    chunks = [lines[:60]]
+    chunks.extend(lines[i:i+60] for i in range(60, len(lines), 60))
+    for index, chunk in enumerate(chunks):
+        await update.effective_message.reply_text("\n".join(chunk), parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(rows) if index == 0 else None)
+
+
+async def show_watchlist(update):
+    watched = await storage.get_watchlist(update.effective_user.id)
+    text = " · ".join(escape(t) for t in watched[:100]) or "Пока нет активов."
+    if len(watched) > 100:
+        text += f" и ещё {len(watched) - 100}"
+    await update.effective_message.reply_text(
+        f"<b>Избранное</b>\n{text}\n\nДобавить · <code>/watch NVDA</code>\n"
+        "Убрать · <code>/unwatch NVDA</code>",
+        parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("Оповещения", callback_data="user_alerts"),
+            InlineKeyboardButton("Мои новости", callback_data="user_news"),
+        ]]))
+
+
 async def cmd_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Set price alert: /alert TICKER price"""
     user_id = update.effective_user.id
 
     if len(context.args) < 2:
-        # Show existing alerts
-        alerts = await storage.get_user_alerts(user_id)
-        if not alerts:
-            await update.message.reply_text(
-                "🔔 <b>У вас нет активных алертов</b>\n\n"
-                "Установите алерт командой:\n"
-                "<code>/alert TICKER цена</code>\n\n"
-                "Пример: <code>/alert AAPL 150</code>",
-                parse_mode="HTML"
-            )
-            return
-
-        lines = [
-            f"• <b>{a['ticker']}</b> {'▲' if a['direction'] == 'above' else '▼'} ${a['target_price']:.2f} (ID: {a['id']})"
-            for a in alerts
-        ]
-        text = "🔔 <b>Ваши алерты:</b>\n\n" + "\n".join(lines) + "\n\n<code>/delalert ID</code> — удалить"
-
-        await update.message.reply_text(text, parse_mode="HTML")
-        return
+        return await show_alerts(update)
 
     try:
-        ticker = context.args[0].upper()
-        target_price = float(context.args[1])
-
-        if target_price <= 0:
-            await update.message.reply_text("❌ Цена должна быть положительной")
+        ticker = miniapp_menu.valid_symbol(context.args[0])
+        target_price = float(context.args[1].replace(",", "."))
+        if not ticker or not math.isfinite(target_price) or target_price <= 0:
+            await update.message.reply_text("Укажите тикер и положительную цену. Пример /alert NVDA 150")
             return
 
         # Fetch current price to determine direction
@@ -185,11 +218,8 @@ async def cmd_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await storage.add_alert(user_id, ticker, target_price, direction, operation_id=f"{user_id}:{update.update_id}")
 
-        emoji = "▲" if direction == "above" else "▼"
         await update.message.reply_text(
-            f"✅ Алерт установлен:\n"
-            f"<b>{ticker}</b> {emoji} ${target_price:.2f}\n"
-            f"Текущая цена: ${current_price:.2f}",
+            f"<b>{ticker}</b> · Оповещение установлено\nЦель {target_price:g} · Сейчас {current_price:g}",
             parse_mode="HTML"
         )
     except ValueError:
@@ -210,7 +240,7 @@ async def cmd_delalert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         alert_id = int(context.args[0])
         await storage.delete_alert(user_id, alert_id, operation_id=f"{user_id}:{update.update_id}")
-        await update.message.reply_text("✅ Алерт удалён")
+        await update.message.reply_text("Оповещение удалено")
     except ValueError:
         await update.message.reply_text("❌ ID должен быть числом")
     except Exception as e:
@@ -223,38 +253,11 @@ async def cmd_watch(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
 
     if not context.args:
-        # Show watchlist
-        watchlist = await storage.get_watchlist(user_id)
-        if not watchlist:
-            await update.message.reply_text(
-                "👁 <b>Ваш watchlist пуст</b>\n\n"
-                "Добавьте тикеры: <code>/watch AAPL MSFT TSLA</code>",
-                parse_mode="HTML"
-            )
-            return
+        return await show_watchlist(update)
 
-        # Fetch current prices
-        prices = await asyncio.to_thread(_fetch_prices, watchlist)
-
-        lines = []
-        for ticker in watchlist:
-            price = prices.get(ticker)
-            if price:
-                lines.append(f"• <b>{ticker}</b> — ${price:.2f}")
-            else:
-                lines.append(f"• <b>{ticker}</b> — н/д")
-
-        text = "👁 <b>Ваш Watchlist:</b>\n\n" + "\n".join(lines)
-        keyboard = [
-            [InlineKeyboardButton("➕ Добавить", callback_data="watch_add"),
-             InlineKeyboardButton("➖ Удалить", callback_data="watch_remove")],
-            [InlineKeyboardButton("🔄 Обновить", callback_data="watch_refresh")]
-        ]
-
-        await update.message.reply_text(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard))
+    if not all(miniapp_menu.valid_symbol(t) for t in context.args):
+        await update.message.reply_text("Укажите тикеры через пробел. Пример /watch AAPL NVDA")
         return
-
-    # Add tickers to watchlist
     added = []
     for ticker in context.args:
         ticker = ticker.upper()
@@ -262,7 +265,8 @@ async def cmd_watch(update: Update, context: ContextTypes.DEFAULT_TYPE):
         added.append(ticker)
 
     await update.message.reply_text(
-        f"✅ Добавлено в watchlist: {', '.join(added)}",
+        f"В избранном · {', '.join(added)}",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Настроить оповещения", callback_data="user_alerts")]]),
         parse_mode="HTML"
     )
 
@@ -277,7 +281,7 @@ async def cmd_unwatch(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     ticker = context.args[0].upper()
     await storage.remove_from_watchlist(user_id, ticker, operation_id=f"{user_id}:{update.update_id}")
-    await update.message.reply_text(f"✅ <b>{ticker}</b> удалён из watchlist", parse_mode="HTML")
+    await update.message.reply_text(f"<b>{escape(ticker)}</b> удалён из избранного", parse_mode="HTML")
 
 
 async def cmd_chart(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -606,7 +610,7 @@ async def cmd_news(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from html import escape
 
     if update.effective_chat.type != "private":
-        await update.message.reply_text("Откройте /news в личном чате с ботом.")
+        await update.effective_message.reply_text("Откройте /news в личном чате с ботом.")
         return
     user_id = update.effective_user.id
     try:
@@ -632,11 +636,11 @@ async def cmd_news(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             + (f"\n{escape(reason)}" if reason else ""))
             if len(rows) == 5:
                 break
-        await update.message.reply_text("\n\n".join(rows) if rows else "В последних публикациях нет совпадений с вашими активами.",
+        await update.effective_message.reply_text("\n\n".join(rows) if rows else "В последних публикациях нет совпадений с вашими активами.",
                                         parse_mode="HTML", disable_web_page_preview=True)
     except Exception as exc:
         logger.warning("Personal news unavailable: %s", type(exc).__name__)
-        await update.message.reply_text("Новости временно недоступны.")
+        await update.effective_message.reply_text("Новости временно недоступны.")
 
 
 async def cmd_ideas(update: Update, context: ContextTypes.DEFAULT_TYPE):

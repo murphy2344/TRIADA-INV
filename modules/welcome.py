@@ -255,7 +255,7 @@ async def pulse(index, group="", user_id=None):
 
 async def navigate(query, bot, admin):
     if query.data == "user_tools":
-        text, menu = "<b>Мои инструменты</b>\n\nВыберите действие или отправьте тикер.", tools(admin)
+        text, menu = "<b>Мои инструменты</b>\n\nВыберите актив и задайте цену для оповещения.", tools(admin)
     elif query.data == "user_guide":
         text, menu = GUIDE, guide_menu(await group_url(bot))
     elif query.data == "user_home":
@@ -314,12 +314,8 @@ async def send(message, bot, user_id):
 
 def tools(admin=False):
     pairs = (
-        (("Найти актив", "find"), ("Графики", "charts")),
-        (("Портфель", "portfolio"), ("Наблюдение", "watchlist")),
-        (("Алерты", "alerts"), ("Мои новости", "news")),
-        (("Сравнение", "compare"), ("Отчётность", "fundamentals")),
-        (("Все команды", "help"), ("Обратная связь", "feedback")),
-        (("Разбор новости", "preview"),),
+        (("Оповещения по избранному", "alerts"),),
+        (("Избранное", "watchlist"), ("Мои новости", "news")),
     )
     if admin:
         pairs += ((("Управление", "admin"),),)

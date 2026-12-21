@@ -190,8 +190,32 @@ async def cmd_tools(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                       reply_markup=welcome.tools(menu_admin(update.effective_user)))
 
 
+async def personal_shortcut(update, context, action):
+  if update.effective_chat.type != "private":
+      from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+      button = InlineKeyboardButton("Открыть в личном чате", url=f"https://t.me/{context.bot.username}?start={action}")
+      await update.effective_message.reply_text("TRIADA INVESTING", reply_markup=InlineKeyboardMarkup([[button]]))
+      return
+  if action == "news":
+      await user_commands.cmd_news(update, context)
+  elif action == "alert":
+      await user_commands.show_alerts(update)
+  else:
+      await user_commands.show_watchlist(update)
+
+
+async def cmd_personal(update, context):
+  action = update.message.text.split()[0].split("@")[0][1:].lower()
+  if update.effective_chat.type == "private" and context.args and action in ("alert", "watch"):
+      handler = user_commands.cmd_alert if action == "alert" else user_commands.cmd_watch
+      return await handler(update, context)
+  await personal_shortcut(update, context, action)
+
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if update.effective_chat.type == "private" and context.args:
+      if context.args[0] in ("alert", "news", "watch"):
+          return await personal_shortcut(update, context, context.args[0])
       ticker = miniapp_menu.start_asset(context.args[0])
       if ticker:
           await show_asset_summary(update, ticker)
@@ -622,174 +646,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
           await welcome.navigate(query, context.bot, menu_admin(user))
           return
 
-      if data == "user_find":
-          await query.message.reply_text("Отправьте тикер, например NVDA или BTC-USD.")
-          return
-
-      if data == "user_portfolio":
-          await query.message.reply_text(
-              "📊 <b>Управление портфелем</b>\n\n"
-              "<b>Просмотр:</b>\n"
-              "/portfolio — показать портфель\n"
-              "/analyze — анализ (риски, диверсификация)\n\n"
-              "<b>Добавление позиций:</b>\n"
-              "/add TICKER количество цена\n"
-              "Пример: <code>/add AAPL 10 170.5</code>\n\n"
-              "<b>Удаление:</b>\n"
-              "/remove TICKER",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_ideas":
-          await query.message.reply_text(
-              "💡 <b>AI Торговые идеи</b>\n\n"
-              "Команда: /ideas\n\n"
-              "Показывает персональные торговые идеи на основе:\n"
-              "• Вашего портфеля\n"
-              "• Вашего watchlist\n"
-              "• Технического анализа (RSI, SMA, momentum)\n"
-              "• Оценки (P/E, рост, волатильность)\n\n"
-              "Сигналы: BUY, SELL, WATCH, NEUTRAL",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_fundamentals":
-          await query.message.reply_text(
-              "🔍 <b>Фундаментальный анализ</b>\n\n"
-              "<b>Финансовые отчёты компании:</b>\n"
-              "/fundamentals TICKER\n"
-              "Пример: <code>/fundamentals AAPL</code>\n\n"
-              "<b>Сравнение с конкурентами:</b>\n"
-              "/peers TICKER\n"
-              "Пример: <code>/peers TSLA</code>\n\n"
-              "<b>Мнение аналитиков Wall Street:</b>\n"
-              "/analysts TICKER\n"
-              "Пример: <code>/analysts NVDA</code>\n\n"
-              "💡 Используйте эти команды для принятия решений о покупке/продаже",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_charts":
-          await query.message.reply_text(
-              "📈 <b>Графики и статистика</b>\n\n"
-              "<b>График тикера:</b>\n"
-              "/chart TICKER\n"
-              "Пример: <code>/chart AAPL</code>\n\n"
-              "<b>Быстрая статистика:</b>\n"
-              "/stats TICKER\n"
-              "Пример: <code>/stats TSLA</code>\n\n"
-              "<b>Бэктестинг сделки:</b>\n"
-              "/backtest action TICKER дата сумма\n"
-              "Пример: <code>/backtest buy AAPL 2020-01-01 10000</code>",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_alerts":
-          await query.message.reply_text(
-              "🔔 <b>Система алертов</b>\n\n"
-              "<b>Ценовой алерт:</b>\n"
-              "/alert TICKER цена\n"
-              "Пример: <code>/alert AAPL 180</code>\n\n"
-              "<b>Умные алерты (technical):</b>\n"
-              "/smartalert TICKER тип порог\n"
-              "Типы: breakout, rsi_oversold, rsi_overbought, volume_spike\n"
-              "Пример: <code>/smartalert TSLA breakout 200</code>\n\n"
-              "<b>Удалить алерт:</b>\n"
-              "/delalert ID",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_watchlist":
-          await query.message.reply_text(
-              "👁 <b>Watchlist</b>\n\n"
-              "<b>Просмотр списка:</b>\n"
-              "/watch\n\n"
-              "<b>Добавить тикеры:</b>\n"
-              "/watch TICKER1 TICKER2 TICKER3\n"
-              "Пример: <code>/watch AAPL MSFT GOOGL</code>\n\n"
-              "<b>Удалить из списка:</b>\n"
-              "/unwatch TICKER\n"
-              "Пример: <code>/unwatch AAPL</code>\n\n"
-              "<b>Новости по watchlist:</b>\n"
-              "/news — показывает последние новости по вашим тикерам",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_news":
-          await query.message.reply_text(
-              "📰 <b>Новости</b>\n\n"
-              "<b>Новости по вашему watchlist:</b>\n"
-              "/news — последние новости по вашим тикерам\n\n"
-              "💡 Сначала добавьте тикеры в watchlist командой:\n"
-              "<code>/watch AAPL TSLA NVDA</code>\n\n"
-              "Также подписывайтесь на канал для:\n"
-              "• Срочных новостей (breaking)\n"
-              "• Часовых дайджестов\n"
-              "• Утренних и вечерних обзоров\n"
-              "• Earnings календаря",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_compare":
-          await query.message.reply_text(
-              "🎯 <b>Сравнение акций</b>\n\n"
-              "<b>Сравнить несколько тикеров:</b>\n"
-              "/compare TICKER1 TICKER2 TICKER3\n"
-              "Пример: <code>/compare AAPL MSFT GOOGL</code>\n\n"
-              "Показывает:\n"
-              "• Оценку (P/E, P/S, P/B)\n"
-              "• Рост (1M, 3M, 6M, 1Y)\n"
-              "• Размер (Market Cap)\n"
-              "• Волатильность (Beta)\n"
-              "• Корреляцию движения цен\n\n"
-              "Можно сравнить от 2 до 5 тикеров",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_help":
-          await query.message.reply_text(
-              "📚 <b>Полная инструкция</b>\n\n"
-              "<b>🎯 Быстрый старт для новичков:</b>\n\n"
-              "1️⃣ <b>Анализ компании</b>\n"
-              "   /fundamentals AAPL — финансовые отчёты\n"
-              "   /analysts AAPL — что говорят аналитики\n"
-              "   /chart AAPL — посмотреть график\n\n"
-              "2️⃣ <b>Создать watchlist</b>\n"
-              "   /watch AAPL TSLA NVDA — добавить тикеры\n"
-              "   /news — читать новости по ним\n\n"
-              "3️⃣ <b>Добавить портфель</b>\n"
-              "   /add AAPL 10 170.5 — купили 10 акций\n"
-              "   /portfolio — посмотреть P&L\n"
-              "   /ideas — получить AI рекомендации\n\n"
-              "4️⃣ <b>Настроить алерты</b>\n"
-              "   /alert AAPL 200 — уведомление при $200\n\n"
-              "<b>💡 Совет:</b> Начните с команды /fundamentals для любой интересной акции!\n\n"
-              "Для подробной справки по каждой функции нажимайте кнопки в главном меню.",
-              parse_mode="HTML"
-          )
-          return
-
-      if data == "user_feedback":
-          await query.message.reply_text(
-              "💬 <b>Обратная связь</b>\n\n"
-              "Мы постоянно улучшаем бота и добавляем новые функции!\n\n"
-              "<b>Хотите что-то предложить?</b>\n"
-              "Напишите ваши идеи, пожелания или найденные баги:\n\n"
-              "📧 Просто напишите сообщение здесь в чате, начиная со слова <b>ИДЕЯ</b>\n\n"
-              "Пример:\n"
-              "<code>ИДЕЯ: Добавьте анализ опционов</code>\n\n"
-              "Мы читаем все сообщения и реализуем лучшие идеи! 🚀",
-              parse_mode="HTML"
-          )
-          return
+      if query.message and query.message.chat.type == "private":
+          actions = {"user_alerts": "alert", "user_watchlist": "watch", "user_news": "news"}
+          if data in actions:
+              await personal_shortcut(update, context, actions[data])
+          else:
+              await query.message.reply_text("<b>Мои инструменты</b>", parse_mode="HTML",
+                                             reply_markup=welcome.tools(menu_admin(user)))
       return
 
   # Admin button handlers
@@ -989,30 +852,14 @@ async def main():
   application.add_handler(CommandHandler("sentiment", cmd_sentiment))
   application.add_handler(CommandHandler("sectors", cmd_sectors))
 
-  # User commands (available to all users)
-  application.add_handler(CommandHandler("portfolio", user_commands.cmd_portfolio))
-  application.add_handler(CommandHandler("add", user_commands.cmd_add))
-  application.add_handler(CommandHandler("remove", user_commands.cmd_remove))
-  application.add_handler(CommandHandler("analyze", user_commands.cmd_analyze))
-  application.add_handler(CommandHandler("compare", user_commands.cmd_compare))
-  application.add_handler(CommandHandler("backtest", user_commands.cmd_backtest))
-  application.add_handler(CommandHandler("news", user_commands.cmd_news))
-  application.add_handler(CommandHandler("ideas", user_commands.cmd_ideas))
-  application.add_handler(CommandHandler("fundamentals", user_commands.cmd_fundamentals))
-  application.add_handler(CommandHandler("peers", user_commands.cmd_peers))
-  application.add_handler(CommandHandler("analysts", user_commands.cmd_analysts))
-  application.add_handler(CommandHandler("alert", user_commands.cmd_alert))
-  application.add_handler(CommandHandler("smartalert", user_commands.cmd_smartalert))
-  application.add_handler(CommandHandler("delalert", user_commands.cmd_delalert))
-  application.add_handler(CommandHandler("watch", user_commands.cmd_watch))
-  application.add_handler(CommandHandler("unwatch", user_commands.cmd_unwatch))
-  application.add_handler(CommandHandler("chart", user_commands.cmd_chart))
-  application.add_handler(CommandHandler("stats", user_commands.cmd_stats))
+  from telegram.ext import MessageHandler, filters
+  application.add_handler(CommandHandler(["alert", "news", "watch"], cmd_personal))
+  application.add_handler(CommandHandler("delalert", user_commands.cmd_delalert, filters.ChatType.PRIVATE))
+  application.add_handler(CommandHandler("unwatch", user_commands.cmd_unwatch, filters.ChatType.PRIVATE))
 
   application.add_handler(CallbackQueryHandler(handle_callback))
 
   # Message handler for feedback (must be last, catches all text messages)
-  from telegram.ext import MessageHandler, filters
   application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_feedback))
 
   admin_id = str(ADMIN_ID) if ADMIN_ID else ""
