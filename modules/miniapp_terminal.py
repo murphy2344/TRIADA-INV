@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import threading
+import time
 from datetime import date, datetime, timezone
 
 import requests
@@ -13,6 +14,9 @@ from modules import miniapp_chart, miniapp_history, miniapp_market
 
 logger = logging.getLogger(__name__)
 
+_DIRECTORY_LOCK = threading.Lock()
+_directory = []
+_refresh_after = 0.0
 _SEARCH_LOCK = threading.Lock()
 _SEC_LOCK = threading.Lock()
 _KINDS = {
@@ -27,7 +31,72 @@ _INDEX_CONTEXT = {
 }
 
 
+# Phonetic match is for discovery only. Always return the issuer's actual symbol.
+def _sound(text):
+    letters = dict(zip("абвгдежзийклмнопрстуфхцчшщыэюяё", (
+        "a","b","v","g","d","e","zh","z","i","i","k","l","m","n","o","p","r","s","t","u",
+        "f","h","ts","ch","sh","sh","i","e","yu","ya","e")))
+    value = "".join(letters.get(c, c) for c in text.lower()).replace("ph", "f").replace("th", "t")
+    value = re.sub("c(?=[eiy])", "s", value).replace("c", "k").replace("x", "ks").replace("w", "v")
+    value = re.sub("[^a-z0-9]", "", value)
+    return re.sub(r"(.)\1+", r"\1", value)
+
+
+def _issuers():
+    from modules.filings_13f import SEC_HEADERS
+
+    response = requests.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_HEADERS, timeout=5)
+    response.raise_for_status()
+    rows = []
+    for item in response.json().values():
+        symbol = item["ticker"]
+        name = item["title"]
+        if re.fullmatch("[A-Z][A-Z0-9-]{0,14}", symbol):
+            rows.append((symbol, name, _sound(name)))
+    return rows
+
+
+def _issuer_matches(query):
+    key = _sound(query)
+    if len(key) < 2:
+        return []
+    global _directory, _refresh_after
+    if time.monotonic() >= _refresh_after and _DIRECTORY_LOCK.acquire(blocking=False):
+        try:
+            _refresh_after = time.monotonic() + 180
+            fresh = _issuers()
+            if fresh:
+                _directory = fresh
+                _refresh_after = time.monotonic() + 21600
+        except Exception as exc:
+            logger.info("Issuer directory unavailable: %s", type(exc).__name__)
+        finally:
+            _DIRECTORY_LOCK.release()
+    rows = _directory
+    matches = [(symbol, name) for symbol, name, sound in rows
+               if symbol == query.upper() or sound.startswith(key) or (len(key) >= 5 and key in sound)]
+    matches.sort(key=lambda row: row[0] != query.upper())
+    return [dict(symbol=symbol, name=name[:140], category="stocks", exchange="")
+            for symbol, name in matches[:24]]
+
+
 def search_symbols(query, category):
+    local = _issuer_matches(query) if category in ("", "stocks") else []
+    if local and re.search("[а-яё]", query, re.I):
+        return local
+    try:
+        remote = _provider_search(query, category)
+    except Exception:
+        if local:
+            return local
+        raise
+    results = {row["symbol"]: row for row in remote}
+    for row in local:
+        results.setdefault(row["symbol"], row)
+    return sorted(results.values(), key=lambda row: row["symbol"] != query.upper())[:24]
+
+
+def _provider_search(query, category):
     def load():
         if not _SEARCH_LOCK.acquire(blocking=False):
             raise RuntimeError("symbol_search_busy")

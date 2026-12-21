@@ -166,7 +166,7 @@ def terminal_history(ticker_raw: str, interval: str, period: str | None = None) 
                 bars, source, resolution = miniapp_history.window(daily, period, "1d"), "Yahoo Finance", "1d"
         return {"bars": bars[-550:], "interval": resolution, "source": source if bars else None}
 
-    return _cached(f"terminal-history:{ticker}:{interval}:{period}", 90, load)
+    return _cached(f"terminal-history:{ticker}:{interval}:{period}", 30, load)
 
 
 def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
@@ -247,7 +247,7 @@ def asset(ticker_raw: str, period: str = "1mo") -> dict[str, Any] | None:
             "target_mean_price": _finite(info.get("targetMeanPrice")),
         }
 
-    return _cached(f"asset:{ticker}:{period}", 300, load)
+    return _cached(f"asset:{ticker}:{period}", 60, load)
 
 
 async def sectors() -> list[dict[str, Any]]:

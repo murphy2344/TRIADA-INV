@@ -1,3 +1,5 @@
+import { follow, latest, type Ticks } from "./live";
+import { InstrumentLogo } from "./InstrumentLogo";
 import { useEffect, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Search, Star } from "lucide-react";
 import { getMarket, searchInstruments, type LiveQuote, type Instrument, type InstrumentCategory } from "./api";
@@ -76,7 +78,9 @@ function PriceChange({ value }: { value?: number | null }) {
 
 export type DirectoryState = { query: string; filter: Filter; offset: number; decliners: boolean };
 
-export function MarketDirectory({ memory, initData, preview, active, saved, canSave, onFavorite, onSelect, onAnalytics }: {
+export function MarketDirectory({ ticks, onSymbols, memory, initData, preview, active, saved, canSave, onFavorite, onSelect, onAnalytics }: {
+  ticks: Ticks;
+  onSymbols: (symbols: string) => void;
   memory: { current: DirectoryState | null };
   initData: string;
   preview: boolean;
@@ -112,40 +116,38 @@ export function MarketDirectory({ memory, initData, preview, active, saved, canS
     ...(discovery.key === discoveryKey && filter !== "saved"
       ? discovery.items.filter(item => !matching.some(local => local.symbol === item.symbol)) : []),
   ];
+  if (term) results.sort((a, b) => Number(b.symbol === term) - Number(a.symbol === term));
   if (!term && filter === "all") {
     results.sort((a, b) => Number(overview.includes(b.symbol)) - Number(overview.includes(a.symbol)));
   }
   const visible = results.slice(offset, offset + 9);
   const requested = !term && filter === "all" && offset === 0
     ? overview.join(",") : visible.map(item => item.symbol).join(",");
+  useEffect(() => { if (active) onSymbols(requested); }, [active, requested, onSymbols]);
+  const currentQuote = (symbol: string) => quotes[symbol] ? latest(quotes[symbol], ticks) : ticks[symbol];
   const leaders = overview.flatMap(symbol => {
-    const change = dailyChange(quotes[symbol]);
+    const change = dailyChange(currentQuote(symbol));
     return change != null && (decliners ? change < 0 : change > 0) ? [{ symbol, change }] : [];
   }).sort((a, b) => decliners ? a.change - b.change : b.change - a.change).slice(0, 4);
 
   useEffect(() => {
     if (preview || !active || term.length < 2 || filter === "saved") return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      searchInstruments(initData, term, filter === "all" ? "" : filter, controller.signal).then(result => {
-        if (!controller.signal.aborted) setDiscovery({ key: discoveryKey, items: result.instruments });
-      }).catch(() => {
-        if (!controller.signal.aborted) setDiscovery({ key: discoveryKey, items: [], failed: true });
-      });
-    }, 450);
-    return () => { window.clearTimeout(timer); controller.abort(); };
+    return follow(900_000, async signal => {
+      try {
+        const result = await searchInstruments(initData, term, filter === "all" ? "" : filter, signal);
+        if (!signal.aborted) setDiscovery({ key: discoveryKey, items: result.instruments });
+      } catch {
+        if (!signal.aborted) setDiscovery(old => ({ key: discoveryKey, items: old.key === discoveryKey ? old.items : [], failed: true }));
+      }
+    }, 350);
   }, [active, discoveryKey, filter, initData, preview, term]);
 
   useEffect(() => {
     if (preview || !active || !requested) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      getMarket(initData, requested.split(","), "1d", controller.signal, "catalog").then(result => {
-        if (controller.signal.aborted) return;
-        setQuotes(current => ({ ...current, ...Object.fromEntries(result.quotes.map(quote => [quote.symbol, quote])) }));
-      }).catch(() => undefined);
+    return follow(180_000, async signal => {
+      const result = await getMarket(initData, requested.split(","), "1d", signal, "catalog");
+      if (!signal.aborted) setQuotes(current => ({ ...current, ...Object.fromEntries(result.quotes.map(quote => [quote.symbol, quote])) }));
     }, 350);
-    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [active, initData, preview, requested]);
 
   async function toggle(symbol: string) {
@@ -174,7 +176,7 @@ export function MarketDirectory({ memory, initData, preview, active, saved, canS
         <button aria-pressed={decliners} onClick={() => setDecliners(true)}><ArrowDownRight size={16}/> Падение</button>
       </div>
       {leaders.length ? <div className="directory-leader-grid">{leaders.map(item => <button key={item.symbol}
-        onClick={() => onSelect(item.symbol)}><b>{item.symbol.replace("-USD", "")}</b><PriceChange value={item.change}/></button>)}</div>
+        onClick={() => onSelect(item.symbol)}><InstrumentLogo symbol={item.symbol} size={44}/><b>{item.symbol.replace("-USD", "")}</b><PriceChange value={item.change}/></button>)}</div>
         : <p className="directory-note">Лидеры появятся, когда доступны дневные изменения.</p>}
       <p className="directory-note">Среди активов в обзоре TRIADA</p>
     </section>}
@@ -182,12 +184,12 @@ export function MarketDirectory({ memory, initData, preview, active, saved, canS
       <h2>{term ? "Результаты поиска" : filter === "saved" ? "Избранное" : "Каталог активов"}</h2>
       {error && <p role="alert" className="directory-note">{error}</p>}
       {visible.map(item => {
-        const quote = quotes[item.symbol];
+        const quote = currentQuote(item.symbol);
         const favorite = saved.includes(item.symbol);
         const label = categories.find(category => category.id === item.category)?.label;
         return <div key={item.symbol} className="directory-row">
           <button className="directory-open" onClick={() => onSelect(item.symbol)}>
-            <span className={`directory-mark directory-mark--${item.category ?? "saved"}`}>{item.symbol.slice(0, 2)}</span>
+            <InstrumentLogo symbol={item.symbol} size={35}/>
             <span className="directory-name"><b>{item.name}</b><small>{item.symbol}{label && ` · ${label}`}{ "exchange" in item && item.exchange ? ` · ${item.exchange}` : ""}</small></span>
             <span className="directory-price"><b>{formatQuote(quote?.price, item.symbol, quote?.currency)}</b><PriceChange value={dailyChange(quote)}/></span>
           </button>

@@ -1,3 +1,4 @@
+import { follow } from "./live";
 import { EdgeBack } from "./EdgeBack";
 import FuturesChart, { futuresContract } from "./FuturesChart";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -99,13 +100,16 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   const [remote, setRemote] = useState<{ interval: string; period: string; attempt: number; data: History | null }>();
   useEffect(() => {
     if (preview) return;
-    const controller = new AbortController();
-    getChartHistory(initData, ticker, interval, period, controller.signal).then(data => {
-      if (!controller.signal.aborted) setRemote({ interval, period, attempt, data });
-    }).catch(() => {
-      if (!controller.signal.aborted) setRemote({ interval, period, attempt, data: null });
+    return follow(30_000, async signal => {
+      try {
+        const data = await getChartHistory(initData, ticker, interval, period, signal);
+        if (!signal.aborted) setRemote(old => old?.interval === interval && old.period === period && old.attempt === attempt
+          && JSON.stringify(old.data) === JSON.stringify(data) ? old : { interval, period, attempt, data });
+      } catch {
+        if (!signal.aborted) setRemote(old => old?.interval === interval && old.period === period && old.attempt === attempt
+          ? old : { interval, period, attempt, data: null });
+      }
     });
-    return () => controller.abort();
   }, [attempt, initData, interval, period, preview, ticker]);
   const demo = useMemo(() => preview ? demoHistory(asset, interval, period) : null, [asset, interval, period, preview]);
   const response = remote?.interval === interval && remote.period === period && remote.attempt === attempt ? remote : undefined;
@@ -114,6 +118,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   const fallbackChart = !preview && !loading && Boolean(futuresContract(ticker));
   const error = !preview && response?.data === null;
   const dialog = useRef<HTMLDialogElement>(null);
+  const viewport = useRef<{ key: string; range: import("lightweight-charts").LogicalRange | null } | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const plot = useRef<{
     chart: IChartApi;
@@ -238,13 +243,17 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
         return current.start === point ? current : { start: current.start, end: point };
       });
     });
-    fitChart(chart, bars.length, period);
+    const key = [ticker, interval, period].join(":");
+    const saved = viewport.current;
+    if (saved?.key === key && saved.range) chart.timeScale().setVisibleLogicalRange(saved.range);
+    else fitChart(chart, bars.length, period);
     return () => {
+      viewport.current = { key, range: chart.timeScale().getVisibleLogicalRange() };
       if (cursorFrame !== undefined) cancelAnimationFrame(cursorFrame);
       plot.current = null;
       chart.remove();
     };
-  }, [bars, candleBars, canShowCandles, intraday, minTick, period, studies]);
+  }, [bars, candleBars, canShowCandles, intraday, minTick, period, studies, interval, ticker]);
 
   useEffect(() => {
     const current = plot.current;
@@ -327,7 +336,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       <div><h2 id="chart-terminal-title">{ticker}</h2><small>{[
         history?.source, history && intervalNames.get(history.interval), intraday && "UTC",
       ].filter(Boolean).join(" · ")}</small></div>
-      <strong>{formatQuote(bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</strong>
+      <strong>{formatQuote(asset?.observed_at && Date.parse(asset.observed_at) >= (bars.at(-1)?.stamp ?? 0) * 1000 ? asset.price : bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</strong>
       <button type="button" className="chart-workspace-icon" aria-label="На главную" title="На главную" onClick={onHome}>
         <Home size={19} strokeWidth={1.6} aria-hidden="true"/>
       </button>

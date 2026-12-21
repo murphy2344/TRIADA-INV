@@ -1,3 +1,4 @@
+import { follow } from "./live";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { getGroupEditions, type GroupEdition, type NewsStory } from "./api";
@@ -225,7 +226,7 @@ export function GroupOverview({ initData, onOpen, preview }: {
       }).catch(() => {}).finally(() => { if (inFlight === request) inFlight = undefined; });
     };
     load();
-    const timer = window.setInterval(load, 120_000);
+    const timer = window.setInterval(load, 45_000);
     document.addEventListener("visibilitychange", load);
     return () => { inFlight?.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", load); };
   }, [initData, preview]);
@@ -276,15 +277,25 @@ export function GroupEditionsScreen({ initData, initialEdition, preview, selectA
   };
   useEffect(() => {
     if (preview || !initData) return;
-    const controller = new AbortController();
-    getGroupEditions(initData, controller.signal, edition).then(result => {
-      if (controller.signal.aborted) return;
-      setCatalog(result.editions);
-      setStories(result.stories);
-      setCursor(result.next_cursor);
-      setStatus("ready");
-    }).catch(() => { if (!controller.signal.aborted) setStatus("error"); });
-    return () => { controller.abort(); paging.current?.abort(); paging.current = null; };
+    let loaded = false;
+    let firstId: string | undefined;
+    const stop = follow(45_000, async signal => {
+      if (paging.current) return;
+      try {
+        const result = await getGroupEditions(initData, signal, edition);
+        if (signal.aborted || paging.current) return;
+        setCatalog(result.editions);
+        const merge = loaded && firstId && result.stories.some(row => row.id === firstId);
+        firstId = result.stories[0]?.id;
+        setStories(current => merge
+          ? [...result.stories, ...current.filter(row => !result.stories.some(fresh => fresh.id === row.id))]
+          : result.stories);
+        if (!merge) setCursor(result.next_cursor);
+        loaded = true;
+        setStatus("ready");
+      } catch { if (!signal.aborted && !loaded) setStatus("error"); }
+    });
+    return () => { stop(); paging.current?.abort(); paging.current = null; };
   }, [initData, edition, preview, retry]);
   const older = async () => {
     if (!cursor || paging.current) return;

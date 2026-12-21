@@ -1,3 +1,5 @@
+import { follow, latest, useTicks, type Ticks } from "./live";
+import { InstrumentLogo } from "./InstrumentLogo";
 import { EdgeBack } from "./EdgeBack";
 import FuturesChart, { futuresContract } from "./FuturesChart";
 import { PilotPanel, usePilot } from "./Pilot";
@@ -210,11 +212,12 @@ function OverviewMood({ initData, preview }: { initData: string; preview: boolea
   const [error, setError] = useState(false);
   useEffect(() => {
     if (preview) return;
-    const controller = new AbortController();
-    getMarketMood(initData, controller.signal).then(result => {
-      if (!controller.signal.aborted) setMood(result);
-    }).catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
+    return follow(300_000, async signal => {
+      try {
+        const result = await getMarketMood(initData, signal);
+        if (!signal.aborted) { setMood(result); setError(false); }
+      } catch { if (!signal.aborted) setError(true); }
+    });
   }, [initData, preview]);
 
   return <details className="market-mood">
@@ -303,7 +306,7 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
         <div className="quote-strip" aria-label="Рыночные ориентиры">
           {visibleQuotes.map((quote) => (
             <button className="quote-card" key={quote.symbol} onClick={() => selectAsset(quote.symbol)}>
-              <div className="quote-top"><span className="symbol">{quote.symbol}</span><Change tone={toneFor(quote.change_pct ?? quote.day_change_pct)}>{fmtChange(quote.change_pct ?? quote.day_change_pct)}</Change></div>
+              <div className="quote-top"><span className="symbol"><InstrumentLogo symbol={quote.symbol} size={20}/>{quote.symbol}</span><Change tone={toneFor(quote.change_pct ?? quote.day_change_pct)}>{fmtChange(quote.change_pct ?? quote.day_change_pct)}</Change></div>
               <strong>{formatQuote(quote.price, quote.symbol, quote.currency)}</strong>
               <small>{quote.symbol === "SPY" ? "ETF на S&P 500" : quote.symbol === "QQQ" ? "ETF на Nasdaq-100" : "Последняя котировка"}{quote.change_pct == null && quote.day_change_pct != null ? " · за день" : ""}</small>
               <Sparkline values={quote.history}/>
@@ -325,7 +328,7 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
         <div className="list-panel">
           {liveWatchlist.length > 0 ? liveWatchlist.slice(0, 5).map((ticker) => (
             <button className="asset-row" key={ticker} onClick={() => selectAsset(ticker)}>
-              <span className="asset-logo">{ticker.slice(0, 1)}</span>
+              <InstrumentLogo symbol={ticker}/>
               <span className="asset-name"><b>{ticker}</b><small>В избранном</small></span>
               {(() => { const q = liveQuotes.find(item => item.symbol === ticker); return <span className="asset-price"><b>{formatQuote(q?.price, ticker, q?.currency)}</b><Change tone={toneFor(q?.change_pct)}>{fmtChange(q?.change_pct)}</Change></span>; })()}
             </button>
@@ -378,7 +381,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
     <>
       <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
-        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : (asset?.name && asset.name !== ticker ? asset.name : instrument?.name ?? contract?.name ?? ticker)}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange || instrument?.exchange || (contract ? "COMEX" : ""), contract ? `USD / ${contract.unit}` : currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
+        <div className="asset-title"><InstrumentLogo symbol={ticker} size={46}/><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : (asset?.name && asset.name !== ticker ? asset.name : instrument?.name ?? contract?.name ?? ticker)}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange || instrument?.exchange || (contract ? "COMEX" : ""), contract ? `USD / ${contract.unit}` : currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
         <div className="asset-quote"><strong>{loading && !asset ? "…" : displayPrice}</strong>
           {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${formatQuote(dayDelta, ticker, currency)} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
@@ -527,7 +530,8 @@ const previewHoldings = [
   { ticker: "TLT", quantity: 26, avg_price: 92.27, value: 2348.84 },
 ];
 
-function PortfolioScreen({ overview, initData, onSelect }: {
+function PortfolioScreen({ overview, initData, onSelect, ticks }: {
+  ticks: Ticks;
   overview: PersonalOverview | null; initData: string; onSelect: (ticker: string) => void;
 }) {
   const [valued, setValued] = useState<{ positions: ValuedPosition[]; total: number } | null>(null);
@@ -535,14 +539,20 @@ function PortfolioScreen({ overview, initData, onSelect }: {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!overview) return;
-    const controller = new AbortController();
-    getPortfolioValuation(initData, controller.signal).then(result => {
-      if (!controller.signal.aborted) setValued(result);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
+    return follow(180_000, async signal => {
+      try {
+        const result = await getPortfolioValuation(initData, signal);
+        if (!signal.aborted) { setValued(result); setFailed(false); }
+      } catch { if (!signal.aborted) setFailed(true); }
+    });
   }, [initData, overview, revision]);
   if (overview) {
-    const rows = valued?.positions ?? [];
+    const rows = (valued?.positions ?? []).map(row => {
+      const tick = ticks[row.ticker];
+      if (!tick?.observed_at || row.currency !== "USD" || row.price == null || row.value_usd == null ||
+          (row.observed_at && Date.parse(row.observed_at) >= Date.parse(tick.observed_at))) return row;
+      return { ...row, price: tick.price, value_usd: tick.price * row.quantity };
+    });
     const complete = valued && valued.total > 0 && rows.length === valued.total
       && new Set(rows.map(item => item.ticker)).size === rows.length && rows.every(item => item.value_usd != null);
     const total = complete ? rows.reduce((sum, item) => sum + (item.value_usd ?? 0), 0) : null;
@@ -560,7 +570,7 @@ function PortfolioScreen({ overview, initData, onSelect }: {
         }))).map(item => {
           const pnl = item.price != null && item.average > 0 ? (item.price / item.average - 1) * 100 : null;
           return <button className="asset-row" key={item.ticker} onClick={() => onSelect(item.ticker)}>
-            <span className="asset-logo">{item.ticker[0]}</span>
+            <InstrumentLogo symbol={item.ticker}/>
             <span className="asset-name"><b>{item.ticker}</b><small>{item.quantity} шт. · средняя {item.currency ? fmtPrice(item.average, item.currency) : "—"}</small>
               {item.fx?.date && <small>{item.currency}/USD {item.fx.rate.toLocaleString("ru-RU", { maximumFractionDigits: 6 })} · {item.fx.date}</small>}</span>
             <span className="asset-price"><b>{item.currency && item.price != null ? fmtPrice(item.price * item.quantity, item.currency) : "—"}</b>
@@ -576,7 +586,7 @@ function PortfolioScreen({ overview, initData, onSelect }: {
       <h1>{fmtPrice(total, "USD")}</h1><p>Демонстрационный портфель</p></section>
     <section><SectionHeader title="Позиции"/><div className="list-panel">
       {previewHoldings.map(item => <button className="asset-row" key={item.ticker} onClick={() => onSelect(item.ticker)}>
-        <span className="asset-logo">{item.ticker[0]}</span>
+        <InstrumentLogo symbol={item.ticker}/>
         <span className="asset-name"><b>{item.ticker}</b><small>{item.quantity} шт.</small></span>
         <span className="asset-price"><b>{fmtPrice(item.value, "USD")}</b></span>
       </button>)}
@@ -688,7 +698,7 @@ function AlertsScreen({ overview, initData, preview, initialTicker, onAlerts }: 
   const [saving, setSaving] = useState(false);
   const save = async () => { const target = Number(price.trim().replace(",", ".")); if (!ticker.trim() || !Number.isFinite(target) || target <= 0 || preview || saving) return; setSaving(true); setError(""); try { const result = await createAlert(initData, ticker.trim().toUpperCase(), target, direction); onAlerts(result.alerts); setCreating(false); setPrice(""); } catch { setError("Не удалось сохранить алерт."); } finally { setSaving(false); } };
   const remove = async (id: number) => { if (preview) return; try { const result = await deleteAlert(initData, id); onAlerts(result.alerts); } catch { setError("Не удалось удалить алерт."); } };
-  return <><header className="view-heading"><h1>Алерты</h1><button className="primary-button" onClick={() => setCreating(value => !value)}><Bell size={18}/> {creating ? "Закрыть форму" : "Создать алерт"}</button></header>{creating && <section className="panel research-box"><input aria-label="Тикер" value={ticker} onChange={event => setTicker(event.target.value)} placeholder="AAPL"/><input aria-label="Целевая цена" inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} placeholder="290"/><div className="filter-row"><button className={direction === "above" ? "active" : ""} onClick={() => setDirection("above")}>Выше</button><button className={direction === "below" ? "active" : ""} onClick={() => setDirection("below")}>Ниже</button></div><button onClick={save} disabled={!price || !ticker || preview || saving}>{saving ? "Сохраняем…" : "Сохранить"}</button></section>}{error && <div className="empty-state">{error}</div>}<div className="list-panel alerts-list">{alerts.length === 0 ? <div className="empty-state">Активных алертов нет</div> : alerts.map(a=><div className="alert-row" key={a.id}><span className="alert-symbol"><Bell size={17}/></span><span><b>{a.ticker} · {a.alert_type}</b><small>{a.target_price != null ? `${a.direction === 'above' ? 'Выше' : 'Ниже'} ${fmtPrice(a.target_price)}` : 'Smart alert'}</small></span><button className="text-action" onClick={() => remove(a.id)}>Удалить</button></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Уведомления в Telegram</b><p>Сообщим, когда цена достигнет заданного уровня.</p></div></section></>;
+  return <><header className="view-heading"><h1>Алерты</h1><button className="primary-button" onClick={() => setCreating(value => !value)}><Bell size={18}/> {creating ? "Закрыть форму" : "Создать алерт"}</button></header>{creating && <section className="panel research-box"><input aria-label="Тикер" value={ticker} onChange={event => setTicker(event.target.value)} placeholder="AAPL"/><input aria-label="Целевая цена" inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} placeholder="290"/><div className="filter-row"><button className={direction === "above" ? "active" : ""} onClick={() => setDirection("above")}>Выше</button><button className={direction === "below" ? "active" : ""} onClick={() => setDirection("below")}>Ниже</button></div><button onClick={save} disabled={!price || !ticker || preview || saving}>{saving ? "Сохраняем…" : "Сохранить"}</button></section>}{error && <div className="empty-state">{error}</div>}<div className="list-panel alerts-list">{alerts.length === 0 ? <div className="empty-state">Активных алертов нет</div> : alerts.map(a=><div className="alert-row" key={a.id}><InstrumentLogo symbol={a.ticker ?? "?"}/><span><b>{a.ticker} · {a.alert_type}</b><small>{a.target_price != null ? `${a.direction === 'above' ? 'Выше' : 'Ниже'} ${fmtPrice(a.target_price)}` : 'Smart alert'}</small></span><button className="text-action" onClick={() => remove(a.id)}>Удалить</button></div>)}</div><section className="panel explainer"><ShieldCheck size={20}/><div><b>Уведомления в Telegram</b><p>Сообщим, когда цена достигнет заданного уровня.</p></div></section></>;
 }
 
 const previewTrackRecord: TrackRecordData = {
@@ -734,7 +744,7 @@ function HistoryScreen({ data }: { data: TrackRecordData | null }) {
       {filters.map(([id, label]) => <button key={id} className={filter === id ? "active" : ""} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
     </div>
     <div className="track-list">{records.length ? records.map(item => <article className="track-row" key={item.id}>
-      <span className="asset-logo">{item.ticker?.[0] ?? "?"}</span>
+      <InstrumentLogo symbol={item.ticker ?? "?"}/>
       <span>
         <b>{item.ticker || "Рынок"} · {item.recommendation.toUpperCase()}</b>
         {item.subject && <small>{item.subject}</small>}
@@ -812,10 +822,6 @@ function App() {
       .then((user) => {
         setSessionUser(user);
         setAuthStatus("ready");
-        Promise.allSettled([
-          getPersonalOverview(webApp.initData, controller.signal).then(setOverview),
-          getTrackRecord(webApp.initData, controller.signal).then(result => setTrackRecord({ stats: result.stats, categories: result.categories, records: result.records })),
-        ]).catch(() => undefined);
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
@@ -826,61 +832,55 @@ function App() {
 
   useEffect(() => {
     if (preview || authStatus !== "ready") return;
-    let active: AbortController | null = null;
-    let lastAttempt = -Infinity;
-    let lastExtrasAttempt = -Infinity;
-    const refresh = () => {
-      if (document.hidden || active || performance.now() - lastAttempt < 180_000) return;
-      lastAttempt = performance.now();
-      const request = new AbortController();
-      active = request;
-      const overviewQuotes = getMarket(initData, [], "5d", request.signal).then(result => {
-        if (!request.signal.aborted && result.quotes.length) setLiveQuotes(result.quotes);
-      });
-      const requests = [overviewQuotes];
-      if (lastAttempt - lastExtrasAttempt >= 360_000) {
-        lastExtrasAttempt = lastAttempt;
-        requests.push(getMarket(initData, tickerExtraSymbols, "5d", request.signal, "catalog").then(result => {
-          if (!request.signal.aborted && result.quotes.length) setTickerExtras(result.quotes);
-        }));
-      }
-      void Promise.allSettled(requests).finally(() => { active = null; });
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 180_000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      active?.abort();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
+    return follow(180_000, async signal => {
+      await Promise.allSettled([
+        getPersonalOverview(initData, signal).then(result => { if (!signal.aborted) setOverview(result); }),
+        getTrackRecord(initData, signal).then(({ stats, categories, records }) => {
+          if (!signal.aborted) setTrackRecord({ stats, categories, records });
+        }),
+      ]);
+    });
   }, [authStatus, initData, preview]);
 
   useEffect(() => {
     if (preview || authStatus !== "ready") return;
-    const controller = new AbortController();
-    async function loadBenchmark() {
-      const spy = await getAsset(initData, "SPY", "1d", controller.signal).then(result => result.asset).catch(() => null);
-      if (controller.signal.aborted) return;
-      if (spy) setBenchmark(spy);
-      if ((spy?.history.length ?? 0) < 2) {
-        const btc = await getAsset(initData, "BTC-USD", "1d", controller.signal).then(result => result.asset).catch(() => null);
-        if (!controller.signal.aborted && (btc?.history.length ?? 0) > 1) setBenchmark(btc);
-      }
-    }
-    void loadBenchmark().finally(() => { if (!controller.signal.aborted) setChartLoading(false); });
-    return () => controller.abort();
+    return follow(180_000, async signal => {
+      await Promise.allSettled([
+        getMarket(initData, [], "5d", signal).then(result => {
+          if (!signal.aborted && result.quotes.length) setLiveQuotes(result.quotes);
+        }),
+        getMarket(initData, tickerExtraSymbols, "5d", signal, "catalog").then(result => {
+          if (!signal.aborted && result.quotes.length) setTickerExtras(result.quotes);
+        }),
+      ]);
+    });
+  }, [authStatus, initData, preview]);
+
+  useEffect(() => {
+    if (preview || authStatus !== "ready") return;
+    return follow(60_000, async signal => {
+      try {
+        const spy = await getAsset(initData, "SPY", "1d", signal).then(r => r.asset).catch(() => null);
+        if (signal.aborted) return;
+        if (spy) setBenchmark(spy);
+        if ((spy?.history.length ?? 0) < 2) {
+          const btc = await getAsset(initData, "BTC-USD", "1d", signal);
+          if (!signal.aborted && (btc.asset.history?.length ?? 0) > 1) setBenchmark(btc.asset);
+        }
+      } finally { if (!signal.aborted) setChartLoading(false); }
+    });
   }, [authStatus, initData, preview]);
 
   useEffect(() => {
     if (preview || authStatus !== "ready" || screen !== "markets" || !marketDetail) return;
-    const controller = new AbortController();
     setAssetLoading(true);
-    getAsset(initData, selectedTicker, assetPeriod, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setAsset(result.asset); })
-      .catch(() => { if (!controller.signal.aborted) setAsset(null); })
-      .finally(() => { if (!controller.signal.aborted) setAssetLoading(false); });
-    return () => controller.abort();
+    setAsset(null);
+    return follow(60_000, async signal => {
+      try {
+        const result = await getAsset(initData, selectedTicker, assetPeriod, signal);
+        if (!signal.aborted) setAsset(result.asset);
+      } finally { if (!signal.aborted) setAssetLoading(false); }
+    });
   }, [assetPeriod, authStatus, initData, marketDetail, preview, screen, selectedTicker]);
 
   useEffect(() => {
@@ -911,6 +911,15 @@ function App() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [authStatus, initData, preview, screen]);
+
+  const [catalog, setCatalog] = useState("");
+  const ticks = useTicks(!preview && authStatus === "ready" ? initData : "", [
+    ...(screen === "markets" ? marketDetail ? [selectedTicker] : catalog.split(",") : []),
+    ...(screen === "portfolio" ? overview?.portfolio.map(row => row.ticker) ?? [] : []),
+    ...tickerOrder, ...liveQuotes.map(quote => quote.symbol), ...(overview?.watchlist ?? []),
+  ]);
+  const prices = useMemo(() => liveQuotes.map(q => latest(q, ticks)), [liveQuotes, ticks]);
+  const tape = useMemo(() => tapeQuotes.map(q => latest(q, ticks)), [tapeQuotes, ticks]);
 
   const route = { screen, marketDetail, selectedTicker, assetPeriod, initialEdition, groupOrigin, alertTicker };
   const directory = useRef<DirectoryState | null>(null);
@@ -1010,8 +1019,9 @@ function App() {
     previewAsset.day_change_pct = (284.31 / 281 - 1) * 100;
   }
   const previewSelectedQuote = preview ? previewTickerQuotes.find(quote => quote.symbol === selectedTicker) : undefined;
-  const previewTickerAsset: AssetDetail | null = previewSelectedQuote ? {
-    ...previewSelectedQuote, name: previewSelectedQuote.symbol, exchange: "", currency: "USD",
+  const quoteOnly = previewSelectedQuote ?? ticks[selectedTicker];
+  const previewTickerAsset: AssetDetail | null = quoteOnly ? {
+    ...quoteOnly, name: quoteOnly.symbol, exchange: "", currency: quoteCurrency(selectedTicker),
     market_cap: null, trailing_pe: null, forward_pe: null, fifty_two_week_low: null,
     fifty_two_week_high: null, volume: null, sector: "", industry: "",
     beta: null, recommendation: "", target_mean_price: null,
@@ -1031,20 +1041,20 @@ function App() {
           <span className="screen-title">{screenTitles[screen]}</span>
           <div className="top-actions"><button onClick={() => open("alerts")} aria-label="Алерты"><Bell size={19}/>{(overview?.alerts.length ?? 0) > 0 && <i />}</button><button onClick={() => open("portfolio")} aria-label="Профиль">{name ? name[0].toUpperCase() : <UserRound size={18}/>}</button></div>
         </header>
-        <MarketTicker quotes={tapeQuotes} onSelect={selectAsset}/>
+        <MarketTicker quotes={tape} onSelect={selectAsset}/>
       </div>
       <main className={screen === "markets" ? "content" : "content screen-enter"} data-screen={screen} key={screen}>
-        {screen === "home" && <HomeScreen open={open} openEdition={openEdition} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
+        {screen === "home" && <HomeScreen open={open} openEdition={openEdition} overview={overview} liveQuotes={prices} benchmark={preview && previewAsset
           ? { ...previewAsset, symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717.2, 720, 719.5, 720.7, 722.1, 721.4, 724.36], interval: "5m" }
-          : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} initData={initData} exchanges={exchanges} selectAsset={selectAsset}/>}
+          : benchmark ? latest(benchmark, ticks) : null} chartLoading={chartLoading} stories={stories} preview={preview} initData={initData} exchanges={exchanges} selectAsset={selectAsset}/>}
         {screen === "markets" && <>
           <div hidden={marketDetail}>
-            <MarketDirectory memory={directory} initData={initData} preview={preview} active={!marketDetail}
+            <MarketDirectory ticks={ticks} onSymbols={setCatalog} memory={directory} initData={initData} preview={preview} active={!marketDetail}
               saved={preview ? previewFavorites : overview?.watchlist ?? []} canSave={preview || overview != null}
               onFavorite={changeFavorite} onSelect={selectAsset} onAnalytics={() => open("analytics")}/>
           </div>
           {marketDetail && <MarketsScreen key={selectedTicker}
-            asset={asset ?? (selectedTicker === "AAPL" ? previewAsset : previewTickerAsset)} ticker={selectedTicker}
+            asset={asset ? latest(asset, ticks) : (preview && selectedTicker === "AAPL" ? previewAsset : previewTickerAsset)} ticker={selectedTicker}
             period={assetPeriod} loading={assetLoading} onBack={() => {
               if (trail.current.at(-1)?.screen === "markets" && !trail.current.at(-1)?.marketDetail) back();
               else open("markets");
@@ -1064,7 +1074,7 @@ function App() {
             Не удалось загрузить новости. <button className="text-action" onClick={() => void refresh()}>Повторить</button>
           </>}</div>)}
         {screen === "portfolio" && (overview || preview ? <>
-          <PortfolioScreen overview={overview} initData={initData} onSelect={selectAsset}/>
+          <PortfolioScreen ticks={ticks} overview={overview} initData={initData} onSelect={selectAsset}/>
           {!preview && <PilotPanel pilot={pilot}/>}
         </> : <div className="empty-state">Портфель пока не загружен.</div>)}
         {screen === "ai" && <AiScreen open={open} initData={initData} preview={preview}/>}
