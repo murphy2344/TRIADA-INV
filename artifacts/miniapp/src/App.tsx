@@ -1,7 +1,7 @@
 import FuturesChart, { futuresContract } from "./FuturesChart";
 import { PilotPanel, usePilot } from "./Pilot";
 import { SectorHeatmap } from "./SectorHeatmap";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, type CSSProperties, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   BarChart3,
@@ -27,7 +27,7 @@ import { MarketTicker, tickerExtraSymbols, tickerOrder } from "./MarketTicker";
 import { Sparkline } from "./Sparkline";
 import { EditionReport, sectorLabel } from "./EditionReport";
 import { GroupEditionsScreen, GroupOverview } from "./GroupEditions";
-import { MarketDirectory } from "./MarketDirectory";
+import { MarketDirectory, findInstrument } from "./MarketDirectory";
 import { SessionSplash } from "./SessionSplash";
 import { MarketSessions, useExchangeWindows } from "./MarketSessions";
 import { useNews } from "./useNews";
@@ -95,6 +95,31 @@ const previewTickerQuotes: LiveQuote[] = [
   { symbol: "AMZN", price: 226.04, change_pct: .17, history: [225.66, 225.74, 226.31, 226.04], currency: "USD" },
   { symbol: "SOL-USD", price: 73.11, change_pct: -1.40, history: [74.15, 74.38, 73.76, 73.11], currency: "USD" },
 ];
+
+// Touch WebViews can defer :active until release. Keep scrolling native.
+function usePressFeedback() {
+  useEffect(() => {
+    let pressed: HTMLElement | null = null;
+    const release = () => {
+      pressed?.removeAttribute("data-pressed");
+      pressed = null;
+    };
+    const press = (event: PointerEvent) => {
+      release();
+      if (!event.isPrimary || event.pointerType === "mouse" || !(event.target instanceof Element)) return;
+      pressed = event.target.closest<HTMLElement>(".app-shell button:enabled, .app-shell summary");
+      pressed?.setAttribute("data-pressed", "");
+    };
+    window.addEventListener("pointerdown", press, true);
+    const stops = ["pointerup", "pointercancel", "blur", "contextmenu"];
+    stops.forEach(type => window.addEventListener(type, release, true));
+    return () => {
+      release();
+      window.removeEventListener("pointerdown", press, true);
+      stops.forEach(type => window.removeEventListener(type, release, true));
+    };
+  }, []);
+}
 
 const nav: Array<{ id: PrimaryScreen; label: string; icon: typeof Home }> = [
   { id: "home", label: "Обзор", icon: Home },
@@ -331,6 +356,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const newsAliases = ticker === "^GSPC" || ticker === "SPY" ? ["^GSPC", "SPX", "SPY"] : [ticker];
   const relatedNews = stories.filter(story =>
     affectedSymbols(story).some(symbol => newsAliases.includes(symbol))).slice(0, 4);
+  const instrument = findInstrument(ticker);
   const contract = futuresContract(ticker);
   const currency = quoteCurrency(ticker, asset?.currency || (contract ? "USD" : undefined));
   const displayPrice = formatQuote(asset?.price, ticker, currency);
@@ -351,7 +377,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
     <>
       <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
       <section className="asset-hero">
-        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : asset?.name ?? contract?.name ?? ticker}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange || (contract ? "COMEX" : ""), contract ? `USD / ${contract.unit}` : currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
+        <div className="asset-title"><span className="asset-logo asset-logo--large">{ticker.replace("^","").slice(0, 1)}</span><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : (asset?.name && asset.name !== ticker ? asset.name : instrument?.name ?? contract?.name ?? ticker)}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange || instrument?.exchange || (contract ? "COMEX" : ""), contract ? `USD / ${contract.unit}` : currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
         <div className="asset-quote"><strong>{loading && !asset ? "…" : displayPrice}</strong>
           {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${formatQuote(dayDelta, ticker, currency)} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
@@ -727,6 +753,7 @@ function LockedScreen({ invalid = false }: { invalid?: boolean }) {
 function App() {
   const webApp = useMemo(() => initialiseTelegram(), []);
   const params = new URLSearchParams(window.location.search);
+  usePressFeedback();
   const preview = import.meta.env.DEV || params.get("preview") === "1";
   const [splashFinished, setSplashFinished] = useState(() => preview && params.get("splash") !== "1");
   const demoData = preview;
@@ -884,7 +911,7 @@ function App() {
     };
   }, [authStatus, initData, preview, screen]);
 
-  useEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [screen, marketDetail, selectedTicker]);
+  useLayoutEffect(() => { window.scrollTo({ top: 0, behavior: "instant" }); }, [screen, marketDetail, selectedTicker]);
 
   if (!webApp?.initData && !preview) return <LockedScreen />;
   if (authStatus === "failed") return <LockedScreen invalid />;
@@ -956,7 +983,7 @@ function App() {
         </header>
         <MarketTicker quotes={tapeQuotes} onSelect={selectAsset}/>
       </div>
-      <main className="content screen-enter" data-screen={screen} key={screen}>
+      <main className={screen === "markets" ? "content" : "content screen-enter"} data-screen={screen} key={screen}>
         {screen === "home" && <HomeScreen open={open} openEdition={openEdition} overview={overview} liveQuotes={liveQuotes} benchmark={preview && previewAsset
           ? { ...previewAsset, symbol: "SPY", price: 724.36, change_pct: .45, history: [718, 717.2, 720, 719.5, 720.7, 722.1, 721.4, 724.36], interval: "5m" }
           : benchmark} chartLoading={chartLoading} stories={stories} preview={preview} initData={initData} exchanges={exchanges} selectAsset={selectAsset}/>}
@@ -992,7 +1019,7 @@ function App() {
         {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={preview ? previewTrackRecord : trackRecord}/>}
       </main>
-      <nav className="bottom-nav" aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary === id ? "active" : ""} aria-current={primary === id ? "page" : undefined} onClick={() => open(id)} key={id}><Icon size={20} strokeWidth={1.7}/><span>{label}</span></button>)}</nav>
+      <nav className="bottom-nav" style={{ "--tab": nav.findIndex(item => item.id === primary) } as CSSProperties} aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary === id ? "active" : ""} aria-current={primary === id ? "page" : undefined} onClick={() => open(id)} key={id}><Icon size={20} strokeWidth={1.7}/><span>{label}</span></button>)}</nav>
     </div>
   );
 }
