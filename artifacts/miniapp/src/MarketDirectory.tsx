@@ -74,7 +74,10 @@ function PriceChange({ value }: { value?: number | null }) {
   </small>;
 }
 
-export function MarketDirectory({ initData, preview, active, saved, canSave, onFavorite, onSelect, onAnalytics }: {
+export type DirectoryState = { query: string; filter: Filter; offset: number; decliners: boolean };
+
+export function MarketDirectory({ memory, initData, preview, active, saved, canSave, onFavorite, onSelect, onAnalytics }: {
+  memory: { current: DirectoryState | null };
   initData: string;
   preview: boolean;
   active: boolean;
@@ -84,10 +87,13 @@ export function MarketDirectory({ initData, preview, active, saved, canSave, onF
   onSelect: (symbol: string) => void;
   onAnalytics: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [offset, setOffset] = useState(0);
-  const [decliners, setDecliners] = useState(false);
+  const [query, setQuery] = useState(memory.current?.query ?? "");
+  const [filter, setFilter] = useState<Filter>(memory.current?.filter ?? "all");
+  const [offset, setOffset] = useState(memory.current?.offset ?? 0);
+  const [decliners, setDecliners] = useState(memory.current?.decliners ?? false);
+  useEffect(() => {
+    memory.current = { query, filter, offset, decliners };
+  }, [memory, query, filter, offset, decliners]);
   const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
