@@ -218,8 +218,15 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     emaLine.setData(studyPoints(studies.ema, bars));
     plot.current = { chart, candles, line, volume, smaLine, emaLine, ruler };
     const points = new Map(bars.map(bar => [bar.stamp, bar]));
+    let cursorFrame: number | undefined;
+    let pending: ChartPoint | undefined;
     chart.subscribeCrosshairMove(event => {
-      setPicked(typeof event.time === "number" ? points.get(event.time) : undefined);
+      pending = typeof event.time === "number" ? points.get(event.time) : undefined;
+      if (cursorFrame !== undefined) return;
+      cursorFrame = requestAnimationFrame(() => {
+        cursorFrame = undefined;
+        setPicked(pending);
+      });
     });
     chart.subscribeClick(event => {
       const point = typeof event.time === "number" ? points.get(event.time) : undefined;
@@ -231,7 +238,11 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       });
     });
     fitChart(chart, bars.length, period);
-    return () => { plot.current = null; chart.remove(); };
+    return () => {
+      if (cursorFrame !== undefined) cancelAnimationFrame(cursorFrame);
+      plot.current = null;
+      chart.remove();
+    };
   }, [bars, candleBars, canShowCandles, intraday, minTick, period, studies]);
 
   useEffect(() => {

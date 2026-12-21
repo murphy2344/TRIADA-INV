@@ -15,6 +15,7 @@ const instruments: (Instrument & { aliases: string })[] = [
   { symbol: "TSLA", name: "Tesla", category: "stocks", aliases: "тесла" },
   { symbol: "MSFT", name: "Microsoft", category: "stocks", aliases: "майкрософт" },
   { symbol: "GOOGL", name: "Alphabet", category: "stocks", aliases: "Google гугл алфабет" },
+  { symbol: "ANT", name: "Anthropic", exchange: "Nasdaq", category: "stocks", aliases: "антропик энтропик анфропик Claude клод NASDAQ:ANT" },
   { symbol: "AMZN", name: "Amazon", category: "stocks", aliases: "амазон" },
   { symbol: "SPY", name: "SPDR S&P 500", category: "funds", aliases: "ETF снп индекс" },
   { symbol: "QQQ", name: "Invesco Nasdaq-100", category: "funds", aliases: "ETF насдак индекс" },
@@ -56,6 +57,8 @@ const categories: { id: Filter; label: string }[] = [
   { id: "futures", label: "Фьючерсы" },
   { id: "saved", label: "Избранное" },
 ];
+export const findInstrument = (symbol: string) => instruments.find(item => item.symbol === symbol);
+
 const overview = ["BTC-USD", "ETH-USD", "SOL-USD", "AAPL", "NVDA", "TSLA", "SPY", "QQQ", "GLD"];
 const percent = new Intl.NumberFormat("ru-RU", {
   style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 2,
