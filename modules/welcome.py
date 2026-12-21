@@ -136,18 +136,19 @@ def pulse_cards(rows, now, holdings=(), watching=(), *, only=None):
         watch = editorial._watch(analysis)
         if watch and not watch.endswith("…"):
             lines.append(f"\n<b>Дальше</b> · {watch}")
-        lines.append(f"\n{link} · {editorial.source_time(stamp)}")
         # Keep the first view short. The same item opens first in Pulse.
         label = editorial.section_name(analysis).capitalize()
         if symbols:
             label += " · " + editorial.asset_label(symbols[0])
-        brief = f"{label}\n<b>{html.escape(title)}</b>\n"
-        if len(title) + len(impact) <= 165:
-            brief += f"Оценка ИИ · {html.escape(impact)}\n"
         local_time = editorial.source_time(stamp)
         brief_time = local_time[:5] + local_time[10:]
         short_link = link if len(source) <= 10 else editorial.source_link("Источник", row["url"])
-        brief += f"{short_link} · {brief_time}"
+        brief = f"{label}\n<b>{html.escape(title)}</b>"
+        if len(title) + len(impact) <= 165:
+            brief += f"\n\n<i>Оценка ИИ</i> · {html.escape(impact)}"
+        attribution = f"{short_link} · {brief_time}"
+        lines.append(f"\n{attribution}")
+        brief += f"\n\n{attribution}"
         card = Card("\n".join(lines), tuple(symbols), brief)
         candidates.append((rank, level != "high", age, title.casefold(), card))
     cards = {}
@@ -181,17 +182,28 @@ async def load_cards(user_id=None, *, only=None):
 
 
 async def landing(bot, user_id):
-    async def brief():
+    async def lead():
         try:
             cards = await load_cards(user_id)
-            if cards:
-                card = cards[0]
-                example = card.symbols[0] if card.symbols else "NVDA"
-                return card.brief + f"\n\n<i>Спросите «Что с {example}?»</i>"
+            return cards[0] if cards else None
         except Exception as exc:
             logger.warning("Welcome brief unavailable (%s)", type(exc).__name__)
-        return INTRO
-    return await asyncio.gather(brief(), home(bot))
+            return None
+
+    card, group = await asyncio.gather(lead(), group_url(bot))
+    symbol = card.symbols[0] if card and card.symbols else ""
+    caption = card.brief if card else INTRO
+    if symbol:
+        caption += f"\n<i>Спросите</i> «<code>Что с {symbol}?</code>»"
+    return caption, home_menu(group, symbol)
+
+
+def terminal_button(symbol=""):
+    if not symbol:
+        return miniapp_menu.launch_button("Открыть терминал")
+    label = editorial.asset_label(symbol)
+    title = f"{label} в терминале" if len(label) <= 10 else "Актив в терминале"
+    return miniapp_menu.launch_button(title, f"asset_{symbol}")
 
 
 def group_button(url):
@@ -212,16 +224,19 @@ async def pulse(index, group="", user_id=None):
         index %= len(cards)
         story, symbols = cards[index].body, cards[index].symbols
         text = f"<b>Пульс рынка</b>  ·  {index + 1} из {len(cards)}\n\n{story}"
-        asset = (miniapp_menu.launch_button(f"Открыть {symbols[0]}", f"asset_{symbols[0]}")
-                 if symbols else miniapp_menu.launch_button("Открыть терминал"))
+        asset = terminal_button(symbols[0] if symbols else "")
         if asset:
             keyboard.append([asset])
     else:
         text = "<b>Пульс рынка</b>\n\n" + text + "\n\n" + EXAMPLE
-    next_button = (Button("Далее", callback_data=f"user_pulse_{(index + 1) % len(cards)}")
-                   if len(cards) > 1 else Button("Обновить", callback_data="user_pulse_0"))
-    keyboard.append([Button("Инструменты", callback_data="user_tools"), next_button])
-    navigation = [Button("На главную", callback_data="user_home")]
+    if len(cards) > 1:
+        keyboard.append([
+            Button("Назад", callback_data=f"user_pulse_{(index - 1) % len(cards)}"),
+            Button("Далее", callback_data=f"user_pulse_{(index + 1) % len(cards)}"),
+        ])
+    else:
+        keyboard.append([Button("Обновить", callback_data="user_pulse_0")])
+    navigation = [Button("Главная", callback_data="user_home"), Button("Меню", callback_data="user_tools")]
     if group:
         navigation.append(group_button(group))
     keyboard.append(navigation)
@@ -246,9 +261,8 @@ async def navigate(query, bot, admin):
             raise
 
 
-async def home(bot):
-    group = await group_url(bot)
-    terminal = miniapp_menu.launch_button("Открыть терминал")
+def home_menu(group, symbol=""):
+    terminal = terminal_button(symbol)
     news = (group_button(group) if group
             else miniapp_menu.launch_button("Новости", "news_latest"))
     rows = [[terminal]] if terminal else []
