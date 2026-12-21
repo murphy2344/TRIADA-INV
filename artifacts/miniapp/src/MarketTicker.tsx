@@ -59,18 +59,18 @@ export function MarketTicker({ quotes, onSelect }: {
     let position = scroller.scrollLeft;
     let lastWrite = position;
     const tick = (now: number) => {
-      const current = scroller.scrollLeft;
-      if (current !== lastWrite) position = current;
       const focus = document.activeElement;
       const keyboardFocus = scroller.contains(focus) && focus?.matches(":focus-visible");
       if (previous && !document.hidden && now >= pauseUntil.current && !keyboardFocus) {
+        const current = scroller.scrollLeft;
+        if (current !== lastWrite) position = current;
         const width = cycleWidth.current;
         if (width > 0) {
           position = (Math.max(0, position) + Math.min(now - previous, 40) * speed / 1000) % width;
           scroller.scrollLeft = position;
+          lastWrite = scroller.scrollLeft;
         }
       }
-      lastWrite = scroller.scrollLeft;
       previous = now;
       frame = requestAnimationFrame(tick);
     };
