@@ -34,7 +34,9 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         call = self.message.reply_photo.await_args
         self.assertTrue(call.kwargs["photo"].startswith(b"\xff\xd8"))
         self.assertLess(len(call.kwargs["caption"]), 180)
-        terminal, actions = call.kwargs["reply_markup"].inline_keyboard
+        terminal, actions, guide = call.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(guide[0].text, "Что умеет TRIADA?")
+        self.assertEqual(guide[0].callback_data, "user_guide")
         self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
         self.assertNotIn("style", terminal[0].to_dict())
         self.assertEqual(actions[1].text, "ТГ-группа")
@@ -76,6 +78,36 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         os.environ["TRIADA_GROUP_URL"] = "https://t.me/+explicit_link"
         self.assertEqual(await welcome.group_url(self.bot), os.environ["TRIADA_GROUP_URL"])
 
+    async def test_guide_roundtrip(self):
+        query = Obj(message=self.message, data="user_guide", from_user=self.user,
+                    answer=AsyncMock(), edit_message_caption=AsyncMock(), edit_message_text=AsyncMock())
+        self.update.callback_query = query
+        await main.handle_callback(self.update, self.context)
+        result = query.edit_message_caption.await_args.kwargs
+        self.assertLess(len(result["caption"]), 500)
+        for label in ("Бот", "ТГ-группа", "Терминал", "Что с NVDA?"):
+            self.assertIn(label, result["caption"])
+        terminal, actions, back = result["reply_markup"].inline_keyboard
+        self.assertEqual(terminal[0].web_app.url, "https://example.org/app")
+        self.assertEqual(actions[0].callback_data, "user_pulse_0")
+        self.assertEqual(actions[1].url, "https://t.me/test_group")
+        self.archive.assert_not_called()
+        query.data = back[0].callback_data
+        await main.handle_callback(self.update, self.context)
+        self.assertIn("user_guide", str(query.edit_message_caption.await_args))
+        self.message.reply_text.assert_not_awaited()
+
+    async def test_guide_text_fallback(self):
+        self.message.photo = False
+        self.bot.get_chat.side_effect = TimeoutError
+        self.update.callback_query = Obj(message=self.message, data="user_guide", from_user=self.user,
+                                         answer=AsyncMock(), edit_message_text=AsyncMock())
+        await main.handle_callback(self.update, self.context)
+        call = self.update.callback_query.edit_message_text.await_args
+        self.assertEqual(call.args[0], welcome.GUIDE)
+        self.assertNotIn("t.me/", str(call.kwargs["reply_markup"]))
+        self.assertIn("user_home", str(call.kwargs["reply_markup"]))
+
     async def test_navigation(self):
         query = Obj(message=self.message, data="user_tools", from_user=self.user,
                     answer=AsyncMock(), edit_message_caption=AsyncMock())
@@ -109,7 +141,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         await main.cmd_start(self.update, self.context)
         caption = self.message.reply_photo.await_args.kwargs["caption"]
         keyboard = self.message.reply_photo.await_args.kwargs["reply_markup"].inline_keyboard
-        self.assertEqual([len(row) for row in keyboard], [1, 2])
+        self.assertEqual([len(row) for row in keyboard], [1, 2, 1])
         self.assertEqual(keyboard[0][0].text, "NVDA в терминале")
         self.assertIn("target=asset_NVDA", keyboard[0][0].web_app.url)
         self.assertEqual(keyboard[1][1].url, "https://t.me/test_group")

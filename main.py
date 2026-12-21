@@ -609,7 +609,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
   if data.startswith("user_"):
       await query.answer()
 
-      if data in {"user_tools", "user_home", "user_admin", "user_preview"} or data in {f"user_pulse_{i}" for i in range(5)}:
+      if data in {"user_tools", "user_home", "user_admin", "user_preview", "user_guide"} or data in {f"user_pulse_{i}" for i in range(5)}:
           if not query.message or query.message.chat.type != "private":
               return
           if data == "user_admin":
