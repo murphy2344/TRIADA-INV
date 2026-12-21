@@ -1,3 +1,4 @@
+import { Skeleton } from "./Motion";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { AssetDetail, PriceBar } from "./api";
 
@@ -149,6 +150,7 @@ export function PriceChart({ asset, period, loading, onPeriod }: {
     const rect = event.currentTarget.getBoundingClientRect();
     const position = (event.clientX - rect.left - LEFT) / Math.max(1, rect.width - RIGHT - LEFT);
     const index = Math.max(0, Math.min(bars.length - 1, Math.round(position * (bars.length - 1))));
+    if (pointers.current.get(event.pointerId) === index) return;
     pointers.current.set(event.pointerId, index);
     setPicked([...pointers.current.values()].slice(0, 2).sort((a, b) => a - b));
   }
@@ -165,7 +167,7 @@ export function PriceChart({ asset, period, loading, onPeriod }: {
       {bars.length > 1 && <small>{asset?.interval} · {bars[0].time.length > 10 ? "UTC" : "даты торгов"}</small>}
     </div>}
     {asset?.chart_note && <p className="terminal-chart-note" role="status">{asset.chart_note}</p>}
-    {loading ? <p className="terminal-chart-empty" role="status">Загружаем выбранный период…</p> : bars.length > 1 ? <>
+    {loading ? <Skeleton chart label="Загружаем выбранный период"/> : bars.length > 1 ? <>
       <canvas ref={canvas} className="terminal-price-canvas" tabIndex={0} role="slider" aria-label="Выбор бара графика"
         aria-valuemin={1} aria-valuemax={bars.length} aria-valuenow={(picked[0] ?? bars.length - 1) + 1}
         aria-valuetext={first ? `${dateLabel(first.time)}, закрытие ${show(first.close)}` : undefined}
