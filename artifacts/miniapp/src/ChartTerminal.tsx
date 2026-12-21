@@ -1,3 +1,4 @@
+import { EdgeBack } from "./EdgeBack";
 import FuturesChart, { futuresContract } from "./FuturesChart";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -433,5 +434,6 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
         <RotateCcw size={17} aria-hidden="true"/>
       </button>
     </footer>
+    <EdgeBack back={onClose}/>
   </dialog>;
 }

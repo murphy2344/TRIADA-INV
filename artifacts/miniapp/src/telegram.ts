@@ -4,6 +4,7 @@ export interface TelegramWebApp {
     start_param?: string;
     user?: { first_name?: string; username?: string };
   };
+  BackButton?: { show(): void; hide(): void; onClick(fn: () => void): void; offClick(fn: () => void): void };
   ready(): void;
   expand(): void;
   isFullscreen?: boolean;
