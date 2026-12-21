@@ -20,6 +20,16 @@ INTRO = (
     "В «Пульсе» ИИ объясняет, как события могут повлиять на акции, валюты и сырьё.\n\n"
     "Для быстрого поиска отправьте тикер, например <code>AAPL</code>."
 )
+GUIDE = (
+    "<b>От новости до графика</b>\n\n"
+    "<b>ТГ-группа</b> · Здесь ИИ объясняет, "
+    "как новости могут повлиять на акции, валюты и сырьё.\n\n"
+    "<b>Бот</b> · Спросите «<code>Что с NVDA?</code>». Бот покажет изменение цены "
+    "и свежий разбор, если он есть.\n\n"
+    "<b>Терминал</b> · Откройте график, изучите отчётность компании "
+    "и добавьте акцию в избранное. Новости по ней получат приоритет в «Пульсе»."
+)
+
 EXAMPLE = (
     "<b>Пример разбора</b>\n"
     "Если нефть дорожает, авиакеросин тоже может подорожать. "
@@ -246,6 +256,8 @@ async def pulse(index, group="", user_id=None):
 async def navigate(query, bot, admin):
     if query.data == "user_tools":
         text, menu = "<b>Мои инструменты</b>\n\nВыберите действие или отправьте тикер.", tools(admin)
+    elif query.data == "user_guide":
+        text, menu = GUIDE, guide_menu(await group_url(bot))
     elif query.data == "user_home":
         text, menu = await landing(bot, query.from_user.id)
     else:
@@ -268,6 +280,18 @@ def home_menu(group, symbol=""):
     rows = [[terminal]] if terminal else []
     rows.append([Button("Пульс рынка", callback_data="user_pulse_0"),
                  news or Button("Инструменты", callback_data="user_tools")])
+    rows.append([Button("Что умеет TRIADA?", callback_data="user_guide")])
+    return InlineKeyboardMarkup(rows)
+
+
+def guide_menu(group):
+    terminal = terminal_button()
+    rows = [[terminal]] if terminal else []
+    actions = [Button("Пульс рынка", callback_data="user_pulse_0")]
+    if group:
+        actions.append(group_button(group))
+    rows.append(actions)
+    rows.append([Button("На главную", callback_data="user_home")])
     return InlineKeyboardMarkup(rows)
 
 
