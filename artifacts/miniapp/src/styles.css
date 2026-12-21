@@ -1045,3 +1045,17 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
 main.returning { animation: none; background: var(--bg); box-shadow: -8px 0 28px #0006; }
 .chart-workspace.returning::backdrop { background: #0004; }
 .chart-workspace .back-edge svg { display: none; }
+
+.instrument-logo {
+  display: inline-grid; place-items: center; flex: none; vertical-align: middle;
+  overflow: hidden; border-radius: 50%; background: #232326; color: #eee;
+  font: 600 10px/1 system-ui; letter-spacing: 0;
+}
+.instrument-logo img { width: 100%; height: 100%; padding: 14%; object-fit: contain; background: #f2f3f5; }
+.instrument-logo img[src$=".svg"] { padding: 0; }
+.instrument-logo img[src$="NVDA.webp"], .instrument-logo img[src$="NFLX.webp"] { background: #111215; }
+.directory-leader-grid button { justify-items: center; padding-block: 14px; gap: 7px; }
+.quote-top .symbol, .ticker-item-number b { display: flex; align-items: center; gap: 4px; }
+.quote-top { flex-wrap: wrap; gap: 4px; }
+.ticker-item-number .instrument-logo span { display: none; }
+.ticker-item-number .instrument-logo:has(>span) { display: none; }

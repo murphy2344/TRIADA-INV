@@ -297,6 +297,17 @@ class MiniAppAuthTests(unittest.TestCase):
             self.assertIsNone(result["change_pct"])
             self.assertEqual(result["history"], [])
 
+    def test_tick_snapshot_requires_authentication(self):
+        client = self.app().test_client()
+        path = "/api/miniapp/ticks?symbols=NVDA"
+        with patch("modules.miniapp_ticks.read", return_value=[]) as read:
+            self.assertEqual(client.get(path).status_code, 401)
+            read.assert_not_called()
+            with patch("modules.miniapp_auth.time.time", return_value=NOW):
+                response = client.get(path, headers={"X-Telegram-Init-Data": signed_init_data()})
+                self.assertEqual(response.get_json(), {"ok": True, "ticks": []})
+                read.assert_called_once_with(["NVDA"])
+
     def test_terminal_and_discovery_require_telegram_auth(self):
         client = self.app().test_client()
         search = "/api/miniapp/instruments?q=ASML&category=stocks"

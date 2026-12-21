@@ -112,6 +112,19 @@ def register_miniapp_routes(app: Flask, bot_token: Callable[[], str]) -> None:
             }
         ), 200
 
+    @app.get("/api/miniapp/ticks")
+    def miniapp_ticks_snapshot():
+        from modules import miniapp_ticks
+        try:
+            _verified_user(bot_token)
+        except MiniAppAuthError as exc:
+            return _auth_error(exc)
+        try:
+            ticks = miniapp_ticks.read(request.args.get("symbols", "").split(","))
+        except ValueError:
+            return jsonify(ok=False, error="invalid_symbols"), 400
+        return jsonify(ok=True, ticks=ticks)
+
     @app.get("/api/miniapp/market")
     def miniapp_market_overview():
         try:
