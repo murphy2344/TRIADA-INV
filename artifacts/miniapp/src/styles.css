@@ -1022,11 +1022,11 @@ button.sector-mosaic-tile:focus-visible { outline: 2px solid #fff; outline-offse
   .app-shell :is(button, summary) {
     transition: scale 220ms var(--settle), background-color 150ms ease, color 150ms ease, filter 150ms ease;
   }
-  .app-shell :is(button:enabled, summary):active {
+  .app-shell :is(button:enabled, summary):is(:active, [data-pressed]) {
     scale: .975;
     transition-duration: 65ms;
   }
-  .app-shell :is(.directory-open, .market-brief, .quote-card):enabled:active { scale: .988; }
+  .app-shell :is(.directory-open, .market-brief, .quote-card):enabled:is(:active, [data-pressed]) { scale: .988; }
   .chart-workspace-panel, .mood-details { animation: panel-enter 210ms var(--settle); }
   .chart-workspace-panel { transform-origin: bottom center; }
   .mood-details { transform-origin: top right; }

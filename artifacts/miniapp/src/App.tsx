@@ -96,6 +96,31 @@ const previewTickerQuotes: LiveQuote[] = [
   { symbol: "SOL-USD", price: 73.11, change_pct: -1.40, history: [74.15, 74.38, 73.76, 73.11], currency: "USD" },
 ];
 
+// Touch WebViews can defer :active until release. Keep scrolling native.
+function usePressFeedback() {
+  useEffect(() => {
+    let pressed: HTMLElement | null = null;
+    const release = () => {
+      pressed?.removeAttribute("data-pressed");
+      pressed = null;
+    };
+    const press = (event: PointerEvent) => {
+      release();
+      if (!event.isPrimary || event.pointerType === "mouse" || !(event.target instanceof Element)) return;
+      pressed = event.target.closest<HTMLElement>(".app-shell button:enabled, .app-shell summary");
+      pressed?.setAttribute("data-pressed", "");
+    };
+    window.addEventListener("pointerdown", press, true);
+    const stops = ["pointerup", "pointercancel", "blur", "contextmenu"];
+    stops.forEach(type => window.addEventListener(type, release, true));
+    return () => {
+      release();
+      window.removeEventListener("pointerdown", press, true);
+      stops.forEach(type => window.removeEventListener(type, release, true));
+    };
+  }, []);
+}
+
 const nav: Array<{ id: PrimaryScreen; label: string; icon: typeof Home }> = [
   { id: "home", label: "Обзор", icon: Home },
   { id: "markets", label: "Рынки", icon: LineChart },
@@ -728,6 +753,7 @@ function LockedScreen({ invalid = false }: { invalid?: boolean }) {
 function App() {
   const webApp = useMemo(() => initialiseTelegram(), []);
   const params = new URLSearchParams(window.location.search);
+  usePressFeedback();
   const preview = import.meta.env.DEV || params.get("preview") === "1";
   const [splashFinished, setSplashFinished] = useState(() => preview && params.get("splash") !== "1");
   const demoData = preview;
@@ -947,8 +973,7 @@ function App() {
   const updateAlerts = (alerts: PersonalOverview["alerts"]) => setOverview(current => current ? { ...current, alerts } : current);
 
   return (
-    // Enable :active feedback in iOS WebViews without intercepting scrolling.
-    <div className="app-shell" onTouchStart={() => {}}>
+    <div className="app-shell">
       <div className="app-masthead">
         {demoData && <div className="demo-banner">ДЕМО-РЕЖИМ · ЦИФРЫ НЕ ЯВЛЯЮТСЯ РЫНОЧНЫМИ ДАННЫМИ</div>}
         <header className="topbar">
