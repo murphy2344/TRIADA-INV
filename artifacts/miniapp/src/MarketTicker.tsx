@@ -1,3 +1,4 @@
+import { Price } from "./Motion";
 import { InstrumentLogo } from "./InstrumentLogo";
 import { Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -50,7 +51,7 @@ export function MarketTicker({ quotes, onSelect }: {
     observer.observe(scroller);
     observer.observe(track);
     return () => observer.disconnect();
-  }, [valid]);
+  }, [valid.length]);
 
   useEffect(() => {
     const scroller = viewport.current;
@@ -64,12 +65,13 @@ export function MarketTicker({ quotes, onSelect }: {
       const keyboardFocus = scroller.contains(focus) && focus?.matches(":focus-visible");
       if (previous && !document.hidden && now >= pauseUntil.current && !keyboardFocus) {
         const current = scroller.scrollLeft;
-        if (current !== lastWrite) position = current;
+        // Account for WebViews rounding scroll positions to whole pixels.
+        if (Math.abs(current - lastWrite) > 1) position = current;
         const width = cycleWidth.current;
         if (width > 0) {
           position = (Math.max(0, position) + Math.min(now - previous, 40) * speed / 1000) % width;
           scroller.scrollLeft = position;
-          lastWrite = scroller.scrollLeft;
+          lastWrite = position;
         }
       }
       previous = now;
@@ -93,7 +95,7 @@ export function MarketTicker({ quotes, onSelect }: {
     return <button className="market-ticker-item" type="button" key={quote.symbol}
       tabIndex={copy ? -1 : undefined} onClick={() => onSelect(quote.symbol)} title={detail || undefined}>
       <span className="ticker-item-number">
-        <b><InstrumentLogo symbol={quote.symbol} size={14}/>{quote.symbol}</b><strong>{price}</strong>
+        <b><InstrumentLogo symbol={quote.symbol} size={14}/>{quote.symbol}</b><strong><Price>{price}</Price></strong>
         <span className={`ticker-item-move ticker-item-move--${change == null || change === 0 ? "flat" : change > 0 ? "up" : "down"}`}>
           {change == null ? "—" : <>{movement.format(change)}% <small>{label}</small></>}
         </span>

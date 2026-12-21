@@ -1,3 +1,5 @@
+import { Skeleton } from "./Motion";
+import { ChevronLeft as ReturnArrow } from "lucide-react";
 import { follow } from "./live";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
@@ -320,7 +322,7 @@ export function GroupEditionsScreen({ initData, initialEdition, preview, selectA
   const title = edition === PULSE ? "Пульс рынка" : edition === FEAR ? "Страх и жадность" : "Публикации группы";
   const groups = [...new Set(options.map(item => item.group))];
   return <section className="group-editions">
-    <button className="text-action" onClick={onBack}>‹ {backLabel}</button>
+    <button className="text-action" onClick={onBack}><ReturnArrow size={16}/>{backLabel}</button>
     <h1>{title}</h1>
     {options.length > 0 && <label className="group-edition-picker">Рубрика
       <select value={edition} onChange={event => selectEdition(event.target.value)}>
@@ -331,7 +333,7 @@ export function GroupEditionsScreen({ initData, initialEdition, preview, selectA
     </label>}
     {visible.map(story => <EditionCard key={story.id} story={story} selectAsset={selectAsset}/>)}
     {preview ? (!visible.length && <p className="empty-state">Архив группы доступен при открытии из Telegram.</p>) :
-      status === "loading" ? <p className="empty-state" role="status">Загружаем выпуски…</p> :
+      status === "loading" ? <Skeleton label="Загружаем выпуски"/> :
       status === "error" ? <button className="text-action" onClick={() => {
         if (stories.length) void older();
         else { setStatus("loading"); setRetry(value => value + 1); }
