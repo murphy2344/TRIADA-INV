@@ -107,9 +107,11 @@ export function useNews(initData: string, active: boolean, demo: NewsStory[]) {
       }
     };
     start();
+    window.addEventListener("online", refreshVisible);
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       stop();
+      window.removeEventListener("online", refreshVisible);
       document.removeEventListener("visibilitychange", refreshVisible);
       queuedRefresh.current = false;
       inFlight.current?.abort();

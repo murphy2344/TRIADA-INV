@@ -1,3 +1,4 @@
+import { InstrumentLogo } from "./InstrumentLogo";
 import { Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LiveQuote } from "./api";
@@ -92,7 +93,7 @@ export function MarketTicker({ quotes, onSelect }: {
     return <button className="market-ticker-item" type="button" key={quote.symbol}
       tabIndex={copy ? -1 : undefined} onClick={() => onSelect(quote.symbol)} title={detail || undefined}>
       <span className="ticker-item-number">
-        <b>{quote.symbol}</b><strong>{price}</strong>
+        <b><InstrumentLogo symbol={quote.symbol} size={14}/>{quote.symbol}</b><strong>{price}</strong>
         <span className={`ticker-item-move ticker-item-move--${change == null || change === 0 ? "flat" : change > 0 ? "up" : "down"}`}>
           {change == null ? "—" : <>{movement.format(change)}% <small>{label}</small></>}
         </span>

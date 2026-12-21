@@ -370,3 +370,8 @@ export function sendPilotEvent(initData: string, event: "enrol" | "visit" | "lea
     method: "POST", body: JSON.stringify({ event, response }),
   });
 }
+
+export function getTicks(initData: string, symbols: string, signal: AbortSignal) {
+  return apiRequest<{ ticks: Pick<LiveQuote, "symbol" | "price" | "observed_at" | "source" | "day_change_pct">[] }>(
+    `/api/miniapp/ticks?${new URLSearchParams({ symbols })}`, initData, { signal });
+}
