@@ -66,7 +66,7 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.bot.get_chat.return_value = Obj(username=None, invite_link="https://t.me/+sensitive")
         self.archive.side_effect = TimeoutError
         self.assertEqual(await welcome.preview(), welcome.EXAMPLE)
-        menu = await welcome.home(self.bot)
+        menu = welcome.home_menu(await welcome.group_url(self.bot))
         self.assertIn("target=news_latest", menu.inline_keyboard[1][1].web_app.url)
         self.assertNotIn("sensitive", str(menu))
         self.assertNotIn("ТГ-группа", str(menu))
@@ -108,6 +108,11 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.archive.return_value = rows
         await main.cmd_start(self.update, self.context)
         caption = self.message.reply_photo.await_args.kwargs["caption"]
+        keyboard = self.message.reply_photo.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual([len(row) for row in keyboard], [1, 2])
+        self.assertEqual(keyboard[0][0].text, "NVDA в терминале")
+        self.assertIn("target=asset_NVDA", keyboard[0][0].web_app.url)
+        self.assertEqual(keyboard[1][1].url, "https://t.me/test_group")
         self.assertIn("Позиция", caption)
         self.assertIn("Что с NVDA?", caption)
         self.assertNotIn("98765", caption)
@@ -119,6 +124,23 @@ class WelcomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Рынок", (await welcome.landing(self.bot, 21))[0])
         self.archive.side_effect = TimeoutError
         self.assertEqual((await welcome.landing(self.bot, 21))[0], welcome.INTRO)
+
+    async def test_contextual_buttons(self):
+        story = self.story()
+        story["analysis"].pop("ticker")
+        self.archive.return_value = [story]
+        text, menu = await welcome.landing(self.bot, self.user.id)
+        self.assertNotIn("NVDA", text)
+        self.assertEqual(menu.inline_keyboard[0][0].text, "Открыть терминал")
+        self.assertEqual(welcome.terminal_button("EURUSD=X").text, "EUR/USD в терминале")
+        self.assertIn("asset_EURUSD%3DX", welcome.terminal_button("EURUSD=X").web_app.url)
+        self.archive.return_value = [self.story(str(i)) for i in range(5)]
+        for index in (0, 2, 4):
+            _, menu = await welcome.pulse(index, "https://t.me/test_group")
+            prev, nxt = menu.inline_keyboard[-2]
+            self.assertEqual(prev.callback_data, f"user_pulse_{(index-1)%5}")
+            self.assertEqual(nxt.callback_data, f"user_pulse_{(index+1)%5}")
+            self.assertEqual(menu.inline_keyboard[-1][-1].url, "https://t.me/test_group")
 
     async def test_question(self):
         from modules import market_questions as q
