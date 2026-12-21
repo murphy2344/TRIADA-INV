@@ -1,3 +1,4 @@
+import { Skeleton } from "./Motion";
 import { useEffect, useState } from "react";
 import { formatQuote } from "./marketFormat";
 import { getTerminalSection, type Filing, type Statement, type TerminalData, type TerminalSection } from "./api";
@@ -115,7 +116,7 @@ export function AssetResearch({ ticker, section, initData, preview, onSelect }: 
     { annual: false, period: "2026-06-27", filed: "2026-07-30", currency: "USD", revenue: 86.8e9,
       net_income: 20.1e9, eps: 1.38, form: "10-Q", url: "" },
   ] }} />;
-  if (!data) return preview ? null : <p className="directory-note" role="status">Загружаем данные…</p>;
+  if (!data) return preview ? null : <Skeleton label="Загружаем данные"/>;
 
   if (section === "context") {
     if (data.benchmark) return <button className="text-action" onClick={() => onSelect(data.benchmark!)}>Открыть индекс S&P 500</button>;

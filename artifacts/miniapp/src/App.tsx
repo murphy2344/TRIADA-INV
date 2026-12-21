@@ -1,6 +1,8 @@
+import { Price, Skeleton } from "./Motion";
+import { ChevronLeft as ReturnArrow, Maximize2 } from "lucide-react";
 import { follow, latest, useTicks, type Ticks } from "./live";
 import { InstrumentLogo } from "./InstrumentLogo";
-import { EdgeBack } from "./EdgeBack";
+import { EdgeBack, capturePage } from "./EdgeBack";
 import FuturesChart, { futuresContract } from "./FuturesChart";
 import { PilotPanel, usePilot } from "./Pilot";
 import { SectorHeatmap } from "./SectorHeatmap";
@@ -182,8 +184,9 @@ function MarketChart({ values, loading }: { values?: number[]; loading: boolean 
     const y = 138 - ((value - min) / Math.max(max - min, 0.000001)) * 124;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(" ");
-  if (clean.length < 2) return <div className={`overview-chart-status ${loading ? "is-loading" : ""}`} role="status">
-    {loading ? "Загружаем график…" : "История котировки временно недоступна"}
+  if (clean.length < 2 && loading) return <Skeleton chart label="Загружаем график"/>;
+  if (clean.length < 2) return <div className="overview-chart-status" role="status">
+    История котировки временно недоступна
   </div>;
   return (
     <div className="market-chart chart-reveal" role="img" aria-label="График рынка">
@@ -279,7 +282,7 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
               {lead.symbol}<ChevronRight size={17} />
             </button> : <strong>SPY</strong>}
             <div className="market-chart-quote">
-              {lead && <strong>{formatQuote(lead.price, lead.symbol, lead.currency)}</strong>}
+              {lead && <strong><Price>{formatQuote(lead.price, lead.symbol, lead.currency)}</Price></strong>}
               {chartChange != null && <Change tone={toneFor(chartChange)}>{fmtChange(chartChange)}</Change>}
             </div>
           </div>
@@ -307,7 +310,7 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
           {visibleQuotes.map((quote) => (
             <button className="quote-card" key={quote.symbol} onClick={() => selectAsset(quote.symbol)}>
               <div className="quote-top"><span className="symbol"><InstrumentLogo symbol={quote.symbol} size={20}/>{quote.symbol}</span><Change tone={toneFor(quote.change_pct ?? quote.day_change_pct)}>{fmtChange(quote.change_pct ?? quote.day_change_pct)}</Change></div>
-              <strong>{formatQuote(quote.price, quote.symbol, quote.currency)}</strong>
+              <strong><Price>{formatQuote(quote.price, quote.symbol, quote.currency)}</Price></strong>
               <small>{quote.symbol === "SPY" ? "ETF на S&P 500" : quote.symbol === "QQQ" ? "ETF на Nasdaq-100" : "Последняя котировка"}{quote.change_pct == null && quote.day_change_pct != null ? " · за день" : ""}</small>
               <Sparkline values={quote.history}/>
             </button>
@@ -330,7 +333,7 @@ function HomeScreen({ open, openEdition, overview, liveQuotes, benchmark, chartL
             <button className="asset-row" key={ticker} onClick={() => selectAsset(ticker)}>
               <InstrumentLogo symbol={ticker}/>
               <span className="asset-name"><b>{ticker}</b><small>В избранном</small></span>
-              {(() => { const q = liveQuotes.find(item => item.symbol === ticker); return <span className="asset-price"><b>{formatQuote(q?.price, ticker, q?.currency)}</b><Change tone={toneFor(q?.change_pct)}>{fmtChange(q?.change_pct)}</Change></span>; })()}
+              {(() => { const q = liveQuotes.find(item => item.symbol === ticker); return <span className="asset-price"><b><Price>{formatQuote(q?.price, ticker, q?.currency)}</Price></b><Change tone={toneFor(q?.change_pct)}>{fmtChange(q?.change_pct)}</Change></span>; })()}
             </button>
           )) : <div className="empty-state">Добавьте тикеры через команду /watch в боте.</div>}
         </div>
@@ -379,11 +382,11 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
   const dayDelta = asset && priorClose != null ? asset.price - priorClose : null;
   return (
     <>
-      <button className="text-action directory-back" onClick={onBack}>‹ К списку активов</button>
+      <button className="text-action directory-back" onClick={onBack}><ReturnArrow size={16}/>К списку активов</button>
       <section className="asset-hero">
         <div className="asset-title"><InstrumentLogo symbol={ticker} size={46}/><div><h1>{assetTitle(ticker) !== ticker ? assetTitle(ticker) : (asset?.name && asset.name !== ticker ? asset.name : instrument?.name ?? contract?.name ?? ticker)}</h1><p>{ticker} · {isIndex ? "Индекс / индикатор" : [asset?.exchange || instrument?.exchange || (contract ? "COMEX" : ""), contract ? `USD / ${contract.unit}` : currency].filter(Boolean).join(" · ") || "Рынок"}</p></div></div>
         <button className="round-action" onClick={openAlerts} aria-label="Создать алерт"><Bell size={19} /></button>
-        <div className="asset-quote"><strong>{loading && !asset ? "…" : displayPrice}</strong>
+        <div className="asset-quote"><strong><Price>{loading && !asset ? "…" : displayPrice}</Price></strong>
           {dayChange != null && !isIndex && <Change tone={toneFor(dayChange)}>{dayDelta != null ? `${dayDelta > 0 ? "+" : ""}${formatQuote(dayDelta, ticker, currency)} · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
           {ticker !== "^TNX" && isIndex && dayChange != null && <Change tone={toneFor(dayChange)}>{dayDelta != null
             ? `${dayDelta > 0 ? "+" : ""}${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(dayDelta)} п. · ` : ""}{fmtChange(dayChange)} за сессию</Change>}
@@ -393,7 +396,7 @@ function MarketsScreen({ asset, ticker, period, loading, onBack, onPeriod, openA
         </p>
       </section>
       <div className="chart-terminal-entry">
-        <button className="text-action" type="button" onClick={() => setTerminal(true)}>Развернуть график ↗</button>
+        <button className="text-action" type="button" onClick={() => setTerminal(true)}>Развернуть график <Maximize2 size={15}/></button>
       </div>
       {!preview && contract && !loading && (asset?.bars?.length ?? 0) < 2
         ? <FuturesChart ticker={ticker}/>
@@ -558,7 +561,7 @@ function PortfolioScreen({ overview, initData, onSelect, ticks }: {
     const total = complete ? rows.reduce((sum, item) => sum + (item.value_usd ?? 0), 0) : null;
     return <>
       <section className="portfolio-total"><span className="eyebrow">Стоимость портфеля · USD</span>
-        <h1>{total == null ? "—" : fmtPrice(total)}</h1>
+        <h1><Price>{total == null ? "—" : fmtPrice(total)}</Price></h1>
         <p>{failed ? "Оценка временно недоступна." : !valued ? "Проверяем котировки и курсы…" :
           !valued.total ? "В портфеле пока нет позиций." : complete ? "Пересчёт по последним доступным курсам." :
           "Для полной оценки нужны подтверждённые котировки и курсы всех позиций."}</p>
@@ -573,7 +576,7 @@ function PortfolioScreen({ overview, initData, onSelect, ticks }: {
             <InstrumentLogo symbol={item.ticker}/>
             <span className="asset-name"><b>{item.ticker}</b><small>{item.quantity} шт. · средняя {item.currency ? fmtPrice(item.average, item.currency) : "—"}</small>
               {item.fx?.date && <small>{item.currency}/USD {item.fx.rate.toLocaleString("ru-RU", { maximumFractionDigits: 6 })} · {item.fx.date}</small>}</span>
-            <span className="asset-price"><b>{item.currency && item.price != null ? fmtPrice(item.price * item.quantity, item.currency) : "—"}</b>
+            <span className="asset-price"><b><Price>{item.currency && item.price != null ? fmtPrice(item.price * item.quantity, item.currency) : "—"}</Price></b>
               <Change tone={toneFor(pnl)}>{pnl == null ? "—" : `${fmtChange(pnl)} · ${item.currency}`}</Change></span>
           </button>;
         })}
@@ -668,7 +671,7 @@ function AnalyticsScreen({ sectors, loading, failed, onSelect }: {
         : "Не удалось загрузить котировки. Повторим при обновлении."}</p>}
       {sectors.some(s => s.observation_status === "stale") &&
         <p className="method-note">Часть котировок старше последней закрытой сессии. Их значения доступны в источниках под картой.</p>}
-      {loading && !sectors.length ? <div className="empty-state">Загружаем отраслевые ETF…</div> :
+      {loading && !sectors.length ? <Skeleton label="Загружаем отраслевые ETF"/> :
         <SectorHeatmap sectors={map} onSelect={onSelect}/>}
       {sectors.length > 0 && <details className="original-edition"><summary>Источники и время котировок</summary>
         <ul className="sector-source-list">{sectors.map(sector => {
@@ -923,11 +926,13 @@ function App() {
 
   const route = { screen, marketDetail, selectedTicker, assetPeriod, initialEdition, groupOrigin, alertTicker };
   const directory = useRef<DirectoryState | null>(null);
-  const trail = useRef<Array<typeof route & { scroll: number }>>([]);
+  const trail = useRef<Array<typeof route & { scroll: number; preview?: HTMLElement }>>([]);
   const restore = useRef(0);
   const detail = screen === "markets" && marketDetail;
   const remember = () => {
-    trail.current.push({ ...route, scroll: window.scrollY });
+    trail.current.push({ ...route, scroll: window.scrollY, preview: capturePage() });
+    const older = trail.current.at(-4);
+    if (older) delete older.preview;
     if (trail.current.length > 32) trail.current.shift();
   };
   const back = () => {
@@ -1070,7 +1075,7 @@ function App() {
           preview={preview} selectAsset={selectAsset} onBack={back}
           backLabel={groupOrigin === "home" ? "К обзору" : groupOrigin === "analytics" ? "К аналитике" : "К новостям"}/>}
         {screen === "news" && (preview || newsStatus === "ready" ? <NewsScreen stories={stories} overview={newsOverview} exchanges={exchanges} onSelect={selectAsset} openPortfolio={() => open("portfolio")} cursor={cursor} paging={paging} loadOlder={refresh}/> :
-          <div className="empty-state" role="status">{newsStatus === "loading" ? "Загружаем новости…" : <>
+          <div className="empty-state" role="status">{newsStatus === "loading" ? <Skeleton label="Загружаем новости"/> : <>
             Не удалось загрузить новости. <button className="text-action" onClick={() => void refresh()}>Повторить</button>
           </>}</div>)}
         {screen === "portfolio" && (overview || preview ? <>
@@ -1082,7 +1087,7 @@ function App() {
         {screen === "alerts" && <AlertsScreen key={alertTicker ?? "all"} overview={overview} initData={initData} preview={preview} initialTicker={alertTicker} onAlerts={updateAlerts}/>}
         {screen === "history" && <HistoryScreen data={preview ? previewTrackRecord : trackRecord}/>}
       </main>
-      {canGoBack && <EdgeBack key={detail ? "asset:" + selectedTicker : "edge:" + screen} back={back}/>}
+      {canGoBack && <EdgeBack preview={trail.current.at(-1)?.preview} key={detail ? "asset:" + selectedTicker : "edge:" + screen} back={back}/>}
       <nav className="bottom-nav" style={{ "--tab": nav.findIndex(item => item.id === primary) } as CSSProperties} aria-label="Основная навигация">{nav.map(({id,label,icon:Icon})=><button className={primary === id ? "active" : ""} aria-current={primary === id ? "page" : undefined} onClick={() => open(id)} key={id}><Icon size={20} strokeWidth={1.7}/><span>{label}</span></button>)}</nav>
     </div>
   );

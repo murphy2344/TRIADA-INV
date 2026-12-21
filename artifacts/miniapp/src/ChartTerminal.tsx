@@ -1,3 +1,4 @@
+import { Price, Skeleton } from "./Motion";
 import { follow } from "./live";
 import { EdgeBack } from "./EdgeBack";
 import FuturesChart, { futuresContract } from "./FuturesChart";
@@ -157,12 +158,13 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
   const studies = useMemo(() => ({
     sma: sma(closes, 20), ema: ema(closes, 20), rsi: rsi(closes, 14), macd: macd(closes),
   }), [closes]);
-  const start = measurement?.start;
-  const end = measurement?.end;
+  const byTime = useMemo(() => new Map(bars.map(bar => [bar.stamp, bar])), [bars]);
+  const start = measurement?.start && byTime.get(measurement.start.stamp);
+  const end = measurement?.end && byTime.get(measurement.end.stamp);
   const delta = start && end ? end.close - start.close : null;
   const distance = start && end ? Math.abs(bars.indexOf(end) - bars.indexOf(start)) : 0;
-  const recent = picked ?? bars.at(-1);
-  const recentIndex = picked ? bars.indexOf(picked) : bars.length - 1;
+  const recent = (picked && byTime.get(picked.stamp)) ?? bars.at(-1);
+  const recentIndex = recent ? bars.indexOf(recent) : -1;
   const studyReadout = [
     { label: "SMA 20", value: showSma ? studies.sma[recentIndex] : null, color: "sma" },
     { label: "EMA 20", value: showEma ? studies.ema[recentIndex] : null, color: "ema" },
@@ -184,6 +186,9 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     };
   }, []);
 
+  const chartKey = [ticker, interval, period, canShowCandles, intraday, minTick, bars.length >= 2].join(":");
+  const pointsRef = useRef(byTime);
+  const previous = useRef<ChartPoint[]>([]);
   useEffect(() => {
     const node = surface.current;
     setPicked(undefined);
@@ -223,11 +228,12 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     smaLine.setData(studyPoints(studies.sma, bars));
     emaLine.setData(studyPoints(studies.ema, bars));
     plot.current = { chart, candles, line, volume, smaLine, emaLine, ruler };
-    const points = new Map(bars.map(bar => [bar.stamp, bar]));
+    pointsRef.current = byTime;
+    previous.current = bars;
     let cursorFrame: number | undefined;
     let pending: ChartPoint | undefined;
     chart.subscribeCrosshairMove(event => {
-      pending = typeof event.time === "number" ? points.get(event.time) : undefined;
+      pending = typeof event.time === "number" ? pointsRef.current.get(event.time) : undefined;
       if (cursorFrame !== undefined) return;
       cursorFrame = requestAnimationFrame(() => {
         cursorFrame = undefined;
@@ -235,12 +241,12 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       });
     });
     chart.subscribeClick(event => {
-      const point = typeof event.time === "number" ? points.get(event.time) : undefined;
+      const point = typeof event.time === "number" ? pointsRef.current.get(event.time) : undefined;
       if (!point) return;
       setMeasurement(current => {
         if (!current) return null;
         if (!current.start || current.end) return { start: point };
-        return current.start === point ? current : { start: current.start, end: point };
+        return current.start.stamp === point.stamp ? current : { start: current.start, end: point };
       });
     });
     const key = [ticker, interval, period].join(":");
@@ -253,7 +259,43 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       plot.current = null;
       chart.remove();
     };
-  }, [bars, candleBars, canShowCandles, intraday, minTick, period, studies, interval, ticker]);
+  }, [chartKey]);
+
+  // A new quote must not replace the chart, cursor, or the user's zoom.
+  useEffect(() => {
+    const current = plot.current;
+    const old = previous.current;
+    pointsRef.current = byTime;
+    if (!current || old === bars) return;
+    previous.current = bars;
+    const tailOnly = old.length >= 2 && bars.length >= old.length &&
+      old.at(-1)?.stamp === bars[old.length - 1].stamp &&
+      old.slice(0, -1).every((a, i) => {
+        const b = bars[i];
+        return a.stamp === b.stamp && a.close === b.close && a.open === b.open &&
+          a.low === b.low && a.high === b.high && a.volume === b.volume;
+      });
+    const tail = tailOnly ? bars.slice(old.length - 1) : bars;
+    if (tailOnly) {
+      for (const bar of tail) {
+        const { stamp: time, close } = bar;
+        if (hasCandle(bar)) current.candles?.update({ time, open: bar.open, high: bar.high, low: bar.low, close });
+        current.line.update({ time, value: close });
+      }
+    } else {
+      current.candles?.setData(candleBars.map(({ stamp: time, open, high, low, close }) => ({ time, open, high, low, close })));
+      current.line.setData(bars.map(({ stamp: time, close: value }) => ({ time, value })));
+    }
+    const volumes = (rows: ChartPoint[]) => rows.flatMap(bar =>
+      bar.volume != null && Number.isFinite(bar.volume) && bar.volume >= 0
+        ? [{ time: bar.stamp, value: bar.volume, color: bar.open == null || bar.close >= bar.open ? "#355a4b" : "#643d42" }] : []);
+    if (tailOnly && volumes(tail).length === tail.length) volumes(tail).forEach(item => current.volume.update(item));
+    else current.volume.setData(volumes(bars));
+    for (const [series, values] of [[current.smaLine, studies.sma], [current.emaLine, studies.ema]] as const) {
+      if (tailOnly) studyPoints(values.slice(old.length - 1), tail).forEach(item => series.update(item));
+      else series.setData(studyPoints(values, bars));
+    }
+  }, [bars, byTime, studies, candleBars]);
 
   useEffect(() => {
     const current = plot.current;
@@ -270,9 +312,11 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     });
   }, [bars, canShowCandles, canUseLog, chartType, hasVolume, logScale, showEma, showSma, showVolume]);
 
+  const writeStudy = useRef<((data: typeof studies, rows: ChartPoint[]) => void) | null>(null);
+  const ready = bars.length >= (oscillator === "rsi" ? 15 : 34);
   useEffect(() => {
     const current = plot.current;
-    if (!current || !oscillator || bars.length < (oscillator === "rsi" ? 15 : 34)) return;
+    if (!current || !oscillator || !ready) return;
     const { chart } = current;
     const decoration = { priceLineVisible: false, lastValueVisible: false };
     const lineOptions = { ...decoration, lineWidth: 1 as const };
@@ -283,22 +327,31 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
         ...lineOptions, color: "#a6baf2",
         autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
       });
-      study.setData(studyPoints(studies.rsi, bars));
+      writeStudy.current = (data, rows) => study.setData(studyPoints(data.rsi, rows));
       for (const price of [30, 70]) {
         study.createPriceLine({ price, color: "#666e83", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
       }
     } else {
-      const { lines, signal, histogram } = studies.macd;
-      const points = bars.slice(25);
       const barsSeries = pane.addSeries(HistogramSeries, decoration);
-      barsSeries.setData(studyPoints(histogram, points).map(point => ({
-        ...point, color: point.value >= 0 ? "#355a4b" : "#643d42",
-      })));
-      pane.addSeries(LineSeries, { ...lineOptions, color: "#84ade8" }).setData(studyPoints(lines, points));
-      pane.addSeries(LineSeries, { ...lineOptions, color: "#cfaf76" }).setData(studyPoints(signal, points));
+      const macdLine = pane.addSeries(LineSeries, { ...lineOptions, color: "#84ade8" });
+      const signalLine = pane.addSeries(LineSeries, { ...lineOptions, color: "#cfaf76" });
+      writeStudy.current = (data, rows) => {
+        const points = rows.slice(25);
+        const { lines, signal, histogram } = data.macd;
+        barsSeries.setData(studyPoints(histogram, points).map(point => ({
+          ...point, color: point.value >= 0 ? "#355a4b" : "#643d42",
+        })));
+        macdLine.setData(studyPoints(lines, points));
+        signalLine.setData(studyPoints(signal, points));
+      };
     }
-    return () => { if (plot.current === current) chart.removePane(pane.paneIndex()); };
-  }, [bars, oscillator, studies]);
+    return () => {
+      writeStudy.current = null;
+      if (plot.current === current) chart.removePane(pane.paneIndex());
+    };
+  }, [chartKey, oscillator, ready]);
+
+  useEffect(() => { writeStudy.current?.(studies, bars); }, [chartKey, oscillator, bars, studies]);
 
   useEffect(() => {
     const ruler = plot.current?.ruler;
@@ -317,7 +370,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       price, color: "#cfaf76", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true,
     }));
     return () => { if (plot.current === current) lines.forEach(line => series.removePriceLine(line)); };
-  }, [bars, chartType, levels]);
+  }, [chartKey, chartType, levels]);
 
   const parsed = Number(draft.replace(",", "."));
   const canAdd = Number.isFinite(parsed) && parsed > 0 && !levels.includes(parsed) && levels.length < 12;
@@ -336,7 +389,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       <div><h2 id="chart-terminal-title">{ticker}</h2><small>{[
         history?.source, history && intervalNames.get(history.interval), intraday && "UTC",
       ].filter(Boolean).join(" · ")}</small></div>
-      <strong>{formatQuote(asset?.observed_at && Date.parse(asset.observed_at) >= (bars.at(-1)?.stamp ?? 0) * 1000 ? asset.price : bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</strong>
+      <strong><Price>{formatQuote(asset?.observed_at && Date.parse(asset.observed_at) >= (bars.at(-1)?.stamp ?? 0) * 1000 ? asset.price : bars.at(-1)?.close ?? asset?.price, ticker, asset?.currency)}</Price></strong>
       <button type="button" className="chart-workspace-icon" aria-label="На главную" title="На главную" onClick={onHome}>
         <Home size={19} strokeWidth={1.6} aria-hidden="true"/>
       </button>
@@ -382,7 +435,8 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
     <div className="chart-workspace-plot">
       <div ref={surface} className="chart-workspace-surface" aria-label={`Интерактивный график ${ticker}`}/>
       {bars.length < 2 && fallbackChart && <FuturesChart ticker={ticker}/>}
-      {bars.length < 2 && !fallbackChart && <p role="status">{loading ? "Загружаем историю…" : error ? "Источник временно недоступен." : "Недостаточно свечей для графика."}
+      {loading && <Skeleton chart label="Загружаем историю"/>}
+      {bars.length < 2 && !fallbackChart && !loading && <p role="status">{error ? "Источник временно недоступен." : "Недостаточно свечей для графика."}
         {!loading && !preview && <button className="text-action" onClick={() => setAttempt(value => value + 1)}>Повторить</button>}</p>}
     </div>
     <small className="chart-workspace-note">{bars.length > 0 && `${barDate.format(bars[0].stamp * 1000)} — ${barDate.format(bars.at(-1)!.stamp * 1000)} · свечей: ${bars.length}`}

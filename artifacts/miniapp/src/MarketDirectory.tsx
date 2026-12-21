@@ -1,7 +1,8 @@
+import { Price, Skeleton } from "./Motion";
 import { follow, latest, type Ticks } from "./live";
 import { InstrumentLogo } from "./InstrumentLogo";
 import { useEffect, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, ChevronRight, Search, Star } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronLeft, ChevronRight, Search, Star } from "lucide-react";
 import { getMarket, searchInstruments, type LiveQuote, type Instrument, type InstrumentCategory } from "./api";
 import { formatQuote } from "./marketFormat";
 
@@ -124,6 +125,7 @@ export function MarketDirectory({ ticks, onSymbols, memory, initData, preview, a
   const requested = !term && filter === "all" && offset === 0
     ? overview.join(",") : visible.map(item => item.symbol).join(",");
   useEffect(() => { if (active) onSymbols(requested); }, [active, requested, onSymbols]);
+  const searching = term.length >= 2 && !preview && filter !== "saved" && discovery.key !== discoveryKey;
   const currentQuote = (symbol: string) => quotes[symbol] ? latest(quotes[symbol], ticks) : ticks[symbol];
   const leaders = overview.flatMap(symbol => {
     const change = dailyChange(currentQuote(symbol));
@@ -191,7 +193,7 @@ export function MarketDirectory({ ticks, onSymbols, memory, initData, preview, a
           <button className="directory-open" onClick={() => onSelect(item.symbol)}>
             <InstrumentLogo symbol={item.symbol} size={35}/>
             <span className="directory-name"><b>{item.name}</b><small>{item.symbol}{label && ` · ${label}`}{ "exchange" in item && item.exchange ? ` · ${item.exchange}` : ""}</small></span>
-            <span className="directory-price"><b>{formatQuote(quote?.price, item.symbol, quote?.currency)}</b><PriceChange value={dailyChange(quote)}/></span>
+            <span className="directory-price"><b><Price>{formatQuote(quote?.price, item.symbol, quote?.currency)}</Price></b><PriceChange value={dailyChange(quote)}/></span>
           </button>
           <button className="directory-star" disabled={busy || !canSave} aria-pressed={favorite}
             aria-label={`Избранное: ${item.symbol}`} onClick={() => void toggle(item.symbol)}>
@@ -199,15 +201,15 @@ export function MarketDirectory({ ticks, onSymbols, memory, initData, preview, a
           </button>
         </div>;
       })}
-      {!visible.length && <p className="directory-note" role="status">{filter === "saved" && !term ? "Добавьте актив звёздочкой в каталоге." : "В каталоге совпадений нет."}</p>}
-      {term.length >= 2 && !preview && filter !== "saved" && discovery.key !== discoveryKey && <p className="directory-note" role="status">Ищем у поставщика данных…</p>}
+      {!visible.length && !searching && <p className="directory-note" role="status">{filter === "saved" && !term ? "Добавьте актив звёздочкой в каталоге." : "В каталоге совпадений нет."}</p>}
+      {searching && !visible.length && <Skeleton label="Ищем у поставщика данных"/>}
       {discovery.key === discoveryKey && discovery.failed && <p className="directory-note">Внешний поиск временно недоступен. Показаны совпадения из каталога TRIADA.</p>}
-      {term && filter === "all" && !matching.length && /^[A-Z0-9][A-Z0-9.^=-]{0,14}$/.test(term) &&
+      {term && filter === "all" && !searching && !results.length && /^[A-Z0-9][A-Z0-9.^=-]{0,14}$/.test(term) &&
         <button className="text-action directory-direct" onClick={() => onSelect(term)}>Открыть тикер {term} <ChevronRight size={16}/></button>}
       {results.length > 9 && <div className="directory-pagination">
-        <button className="text-action" disabled={!offset} onClick={() => setOffset(value => value - 9)}>Назад</button>
-        <span>{offset + 1}–{Math.min(offset + 9, results.length)} из {results.length}</span>
-        <button className="text-action" disabled={offset + 9 >= results.length} onClick={() => setOffset(value => value + 9)}>Далее</button>
+        <button className="text-action" disabled={!offset} onClick={() => setOffset(value => value - 9)}><ChevronLeft size={16}/>Назад</button>
+        <span aria-live="polite">{offset + 1}–{Math.min(offset + 9, results.length)} из {results.length}</span>
+        <button className="text-action" disabled={offset + 9 >= results.length} onClick={() => setOffset(value => value + 9)}>Далее<ChevronRight size={16}/></button>
       </div>}
     </section>
   </div>;
