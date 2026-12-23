@@ -224,6 +224,13 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stats["evidence"]["median_net"], 1.8)
             self.assertEqual((await storage.get_track_record_by_category(verified_only=True))[0]["count"], 1)
         await verify()
+        # This table is checkpointed in the background. A partial checkpoint
+        # must fail closed rather than serving an older or mixed cohort.
+        with self.outage(), self.assertRaises(BackupUnavailable):
+            await verify()
+        failover.primary_down_until = 0
+        await failover.refresh("recommendations")
+        self.assertEqual(await failover.fields("recommendations", "phase"), ["clean"])
         with self.outage():
             await verify()
 
