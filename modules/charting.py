@@ -852,6 +852,8 @@ def get_price_metrics(
         if deadline > datetime.now(timezone.utc):
             return None
         if data.index.tz is None:
+            if identity:
+                return None
             data.index = data.index.tz_localize("UTC")
         else:
             data.index = data.index.tz_convert("UTC")
@@ -859,13 +861,30 @@ def get_price_metrics(
         # on or before the deadline. Exclude bars that started before entry.
         bar_length = timedelta(hours=1)
         data = data.sort_index()
+        # A later split can restate all historical Yahoo bars, including the
+        # exit, while the entry already recorded in storage stays unadjusted.
+        if identity and "Stock Splits" in data:
+            if data.loc[data.index >= start - bar_length, "Stock Splits"].fillna(0).ne(0).any():
+                return None
         data = data[(data.index >= start) & (data.index + bar_length <= deadline)]
+        if identity:
+            from modules.track_record import expected_hours
+            expected = expected_hours(identity, start, deadline)
+            if data.index.has_duplicates:
+                return None
+            if expected is not None:
+                if not expected or not all(stamp in data.index for stamp in expected):
+                    return None
+                data = data.loc[expected]
+            elif data.empty or deadline - (data.index[-1] + bar_length) >= bar_length:
+                # Unknown calendar: never silently carry a stale close forward.
+                return None
+            if any(_valid_quote_price(price) is None for price in data["Close"]):
+                return None
         if data.empty:
             logger.warning("get_price_metrics: no candles since signal entry for %s", ticker)
             return None
 
-        if identity and "Stock Splits" in data and data["Stock Splits"].fillna(0).ne(0).any():
-            return None
         closes = data["Close"].dropna()
         if closes.empty:
             return None

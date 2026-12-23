@@ -213,6 +213,8 @@ class Monitor:
             core.append("Публикации сегодня · нет данных")
         if accuracy and accuracy.get("accuracy_pct") is not None:
             core.append(f"Прогнозы за 7 дней · совпадений {accuracy['accuracy_pct']}% из {accuracy['total']}")
+        if accuracy and accuracy.get("excluded"):
+            core.append(f"Вне оценки за 7 дней · {accuracy['excluded']} из {accuracy['recorded']}")
         info = redis_info(memory)
         up_limit = (panels or {}).get("Upstash · лимиты", (None, {}))[1].get("db_memory_threshold")
         for label, used, limit, variable in (

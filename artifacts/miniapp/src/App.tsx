@@ -109,18 +109,26 @@ function usePressFeedback() {
       pressed?.removeAttribute("data-pressed");
       pressed = null;
     };
+    let originX = 0, originY = 0;
+    const move = (event: PointerEvent) => {
+      if (pressed && Math.hypot(event.clientX - originX, event.clientY - originY) > 9) release();
+    };
     const press = (event: PointerEvent) => {
       release();
       if (!event.isPrimary || event.pointerType === "mouse" || !(event.target instanceof Element)) return;
+      originX = event.clientX;
+      originY = event.clientY;
       pressed = event.target.closest<HTMLElement>(".app-shell button:enabled, .app-shell summary");
       pressed?.setAttribute("data-pressed", "");
     };
     window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointermove", move, { capture: true, passive: true });
     const stops = ["pointerup", "pointercancel", "blur", "contextmenu"];
     stops.forEach(type => window.addEventListener(type, release, true));
     return () => {
       release();
       window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointermove", move, true);
       stops.forEach(type => window.removeEventListener(type, release, true));
     };
   }, []);
@@ -747,6 +755,7 @@ function HistoryScreen({ data }: { data: TrackRecordData | null }) {
       {stats && !stats.total && !!stats.excluded && <p>Пока нет сопоставимых результатов. История сохранена в разделе «Вне оценки».</p>}
       <details className="original-edition"><summary>Методика и уверенность модели</summary>
         <p>Вход по последней закрытой минуте Yahoo Finance, выход по полной часовой свече. Модель затрат — 0,20% за оборот. Без подтверждения инструмента, при движении свыше 50% по модулю или отсутствии данных спустя 12 дней сигнал исключается из оценки. Ранние записи сохранены отдельно.</p>
+        <p>Для акций США в долларах ориентир — SPY, для криптовалют в парах к доллару — BTC-USD. Сравнение начинается с открытия первой полной свечи. Для остальных инструментов сравнение доступно выборочно.</p>
         <p>Показаны средние по оценённым сигналам. Издержки моделируются для каждого сигнала отдельно. Сравнение с SPY или BTC-USD учитывает только совпавшие окна и направление сигнала. Окна могут пересекаться. Результаты годятся для оценки сигналов и не отражают доходность портфеля.</p>
         <p>Сравнение уверенности модели с долей верных направлений. Малые выборки недостаточны для выводов.</p>
         {(stats?.calibration ?? []).map(bucket => <div className="track-calibration" key={bucket.range}>

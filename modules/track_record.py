@@ -40,7 +40,19 @@ _US_EQUITIES = frozenset({
 _CRYPTO_USD = frozenset({"ADA-USD", "ETH-USD", "SOL-USD", "XRP-USD"})
 
 
-def benchmark_for(ticker: str) -> str | None:
+def benchmark_for(ticker: str, identity: str | None = None) -> str | None:
+    if identity is not None:
+        parts = identity.split("/")
+        if len(parts) != 4 or parts[0].upper() != ticker or parts[2] != "USD":
+            return None
+        _, exchange, _, kind = parts
+        if kind == "EQUITY" and exchange in {"NMS", "NGM", "NCM", "NYQ", "ASE"}:
+            return "SPY"
+        if kind == "ETF" and ticker in {"QQQ", "VOO"}:
+            return "SPY"
+        if kind == "CRYPTOCURRENCY" and ticker.endswith("-USD") and ticker != "BTC-USD":
+            return "BTC-USD"
+        return None
     if ticker in _US_EQUITIES:
         return "SPY"
     if ticker in _CRYPTO_USD:
@@ -69,3 +81,29 @@ def evidence(rows):
                 median_net=round(median(net), 3) if net else None,
                 stress=round(mean(net) - ROUND_TRIP_COST_BPS / 100, 3) if net else None,
                 groups=groups)
+
+
+def expected_hours(identity, start, deadline):
+    """UTC labels of full hourly bars. None means no supported session calendar."""
+    from datetime import timedelta, timezone
+
+    _, exchange, _, kind = identity.split("/")
+    hour = timedelta(hours=1)
+    start, deadline = start.astimezone(timezone.utc), deadline.astimezone(timezone.utc)
+    if kind == "CRYPTOCURRENCY":
+        cursor = start.replace(minute=0, second=0, microsecond=0)
+        windows = [(cursor, deadline)]
+    elif exchange in {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS"} and kind in {"EQUITY", "ETF"}:
+        from modules.exchange_sessions import _calendar
+        calendar = _calendar("XNYS")
+        schedule = calendar.schedule.loc[start.date().isoformat():deadline.date().isoformat()]
+        windows = [(row.open, row.close) for row in schedule.itertuples()]
+    else:
+        return None
+    stamps = []
+    for cursor, close in windows:
+        while cursor + hour <= min(deadline, close):
+            if cursor >= start:
+                stamps.append(cursor)
+            cursor += hour
+    return stamps

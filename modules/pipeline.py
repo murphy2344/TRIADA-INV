@@ -915,7 +915,7 @@ async def check_recommendations(bot=None, admin_id: str = None):
             rec.get("entry_time") or rec.get("posted_at"),
             rec.get("recommendation", "long"),
             rec.get("horizon_hours", 24),
-            benchmark=benchmark_for(rec["ticker"]),
+            benchmark=benchmark_for(rec["ticker"], rec["identity"]),
             benchmark_cache=benchmark_cache, identity=rec["identity"],
         )
         if not metrics:

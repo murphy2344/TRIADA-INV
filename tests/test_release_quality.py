@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 from datetime import datetime, timezone, timedelta
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch
 
 import pandas as pd
 from modules import ai_analyzer as ai, charting, miniapp_market as market, miniapp_menu
@@ -12,6 +12,22 @@ IDENTITY = "NVDA/NMS/USD/EQUITY"
 
 
 class Quality(unittest.TestCase):
+    def test_reference_requires_compatible_listing(self):
+        for ticker, identity, expected in [
+            ("CRM", "CRM/NYQ/USD/EQUITY", "SPY"),
+            ("SHOP.TO", "SHOP.TO/TOR/CAD/EQUITY", None),
+            ("BTC-USD", "BTC-USD/CCC/USD/CRYPTOCURRENCY", None),
+            ("SOL-USD", "SOL-USD/CCC/USD/CRYPTOCURRENCY", "BTC-USD"),
+            ("AAPL", IDENTITY, None),
+        ]:
+            self.assertEqual(track_record.benchmark_for(ticker, identity), expected)
+
+    def test_holiday_and_continuous_market(self):
+        day = datetime(2025, 12, 25, tzinfo=timezone.utc)
+        self.assertEqual(track_record.expected_hours(IDENTITY, day, day + timedelta(days=1)), [])
+        crypto = "ETH-USD/CCC/USD/CRYPTOCURRENCY"
+        self.assertEqual(len(track_record.expected_hours(crypto, day, day + timedelta(days=1))), 24)
+
     def test_completed_minute_only(self):
         now = datetime(2026, 12, 21, 13, tzinfo=timezone.utc)
         data = pd.DataFrame({"Close": [100, 800]}, index=pd.date_range(now, periods=2, freq="min") - timedelta(minutes=1))
@@ -119,6 +135,29 @@ class StorageQuality(unittest.IsolatedAsyncioTestCase):
             await db.commit()
         self.assertEqual(await storage.get_unchecked_recommendations(), [])
         self.assertEqual((await storage.get_recent_recommendations())[-1]["quality"], "expired")
+
+    async def test_lifecycle_and_retry_are_idempotent(self):
+        # Monday 10:00 New York to Tuesday 10:00. Last half-hour is not a full bar.
+        start = datetime(2025, 1, 6, 15, tzinfo=timezone.utc)
+        await storage.save_recommendation("NVDA", "test", "short", 100, quote_end=start.isoformat(),
+                                          quote_identity=IDENTITY)
+        async with storage.db_compat.connect(storage.DB_PATH) as db:
+            await db.execute("UPDATE recommendations SET entry_time=?", (start.isoformat(),))
+            await db.commit()
+        bars = pd.DataFrame({"Open":[100]*5, "Close":[98, 98, 98, 98, 97]},
+                            index=pd.date_range(start + timedelta(minutes=30), periods=5, freq="h"))
+        bars.attrs["quote_identity"] = IDENTITY
+        with patch.object(charting, "_fetch_yfinance_history", return_value=None):
+            await pipeline.check_recommendations()
+        self.assertEqual(len(await storage.get_unchecked_recommendations()), 1)
+        with patch.object(charting, "_fetch_yfinance_history", return_value=bars.iloc[:-1]):
+            await pipeline.check_recommendations()
+        self.assertEqual(len(await storage.get_unchecked_recommendations()), 1)
+        with patch.object(charting, "_fetch_yfinance_history", side_effect=[bars, None]):
+            await pipeline.check_recommendations()
+            await pipeline.check_recommendations()
+        stats = await storage.get_accuracy_stats(verified_only=True, fixed_horizon=True)
+        self.assertEqual((stats["total"], stats["correct"], stats["avg_net_pct"]), (1, 1, 2.8))
 
     async def test_future_story_waits_for_source(self):
         now = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=3)))
