@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,25 @@ from typing import Any, Callable
 from modules import charting, miniapp_chart, miniapp_history
 
 
-_CACHE: dict[str, tuple[float, Any]] = {}
+_CACHE: dict[str, tuple[float, Any, int]] = {}
+_CACHE_BUDGET = 12 * 1024 * 1024
+
+
+def _payload_bytes(value, seen):
+    """Approximate resident size of the JSON-like history objects we retain."""
+    key = id(value)
+    if key in seen:
+        return 0
+    seen.add(key)
+    size = sys.getsizeof(value)
+    if isinstance(value, dict):
+        return size + sum(_payload_bytes(k, seen) + _payload_bytes(v, seen) for k, v in value.items())
+    if isinstance(value, (tuple, list)):
+        return size + sum(_payload_bytes(v, seen) for v in value)
+    return size
+
+
+
 _CACHE_LOCK = threading.Lock()
 _TICKER_RE = re.compile(r"^[A-Z0-9.^=-]{1,15}$")
 _PERIODS = set(miniapp_chart.INTERVALS)
@@ -43,10 +62,17 @@ def _cached(key: str, ttl: int, loader: Callable[[], Any]) -> Any:
         if hit and hit[0] > now:
             return hit[1]
     value = loader()
+    size = _payload_bytes(value, set())
     with _CACHE_LOCK:
-        if len(_CACHE) >= 512:
-            _CACHE.pop(next(iter(_CACHE)))
-        _CACHE[key] = (time.monotonic() + ttl, value)
+        now = time.monotonic()
+        for old in [k for k, entry in _CACHE.items() if entry[0] <= now]:
+            del _CACHE[old]
+        if size <= _CACHE_BUDGET:
+            _CACHE.pop(key, None)
+            used = sum(entry[2] for entry in _CACHE.values())
+            while _CACHE and (len(_CACHE) >= 512 or used + size > _CACHE_BUDGET):
+                used -= _CACHE.pop(next(iter(_CACHE)))[2]
+            _CACHE[key] = (now + ttl, value, size)
     return value
 
 
@@ -394,7 +420,8 @@ async def portfolio_valuation(portfolio, offset=0):
 
 async def research(portfolio: list[dict], watchlist: list[str]) -> dict[str, Any]:
     tickers = [str(item.get("ticker") or "") for item in portfolio]
-    cache_key = "research:" + ",".join(sorted(set(tickers + watchlist))[:10])
+    # Keep portfolio and watchlist roles, order and tail symbols distinct.
+    cache_key = "research:" + repr((tickers, list(watchlist)))
     def load():
         # trade_ideas pulls in the heavier numerical stack. Loading it on
         # demand saves startup memory on Render and avoids coupling auth-only

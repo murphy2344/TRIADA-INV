@@ -16,6 +16,7 @@ import { formatQuote } from "./marketFormat";
 
 const barDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeZone: "UTC" });
 const barTime = new Intl.DateTimeFormat("ru-RU", { timeStyle: "short", timeZone: "UTC" });
+const twoDecimals = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const precision = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 });
 const compact = new Intl.NumberFormat("ru-RU", { notation: "compact" });
 const signedPercent = new Intl.NumberFormat("ru-RU", {
@@ -428,7 +429,7 @@ export default function ChartTerminal({ ticker, asset, initData, preview, onHome
       {!measurement && studyReadout.length > 0 && <div className="chart-workspace-studies">
         {studyReadout.map(({ label, value, color }) => <span key={label}>
           <i className="chart-workspace-study-key" data-color={color} aria-hidden="true"/>
-          {label} {precision.format(value!)}
+          {label} {(Math.abs(value!) >= 1 || color === "rsi" ? twoDecimals : precision).format(value!)}
         </span>)}
       </div>}
     </div>

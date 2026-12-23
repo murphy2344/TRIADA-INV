@@ -237,21 +237,21 @@ async def _track_recommendation(analysis: dict):
     """Сохраняет рекомендацию с текущей ценой для трек-рекорда."""
     ticker = analysis.get("ticker")
     recommendation = analysis.get("recommendation", "neutral")
-    if not ticker or recommendation == "neutral":
+    if not isinstance(ticker, str) or not ticker or recommendation == "neutral":
         return
-    price = await asyncio.to_thread(charting.get_current_price, ticker)
-    if price is None:
-        logger.warning(
-            "Track Record: cannot save %s signal because no entry price is available; "
-            "check Yahoo Finance/provider errors",
-            ticker,
-        )
+    ticker = charting.resolve_ticker(ticker.strip())
+    ticker = miniapp_menu.valid_symbol(ticker)
+    if not ticker or recommendation not in ("long", "short"):
         return
+    entry = await asyncio.to_thread(charting.signal_entry, ticker)
+    if entry is None:
+        logger.info("Track Record: %s retained outside scoring (no comparable entry)", ticker)
+        entry = (None, None, None)
     await storage.save_recommendation(
         ticker,
         analysis.get("subject", ""),
         recommendation,
-        price,
+        entry[0], quote_end=entry[1], quote_identity=entry[2],
         category=analysis.get("ai_category") or analysis.get("category", "market_move"),
         confidence=analysis.get("confidence"),
         source=analysis.get("_source", ""),
@@ -297,6 +297,10 @@ async def _process_story(bot, item, admin_id, digest_only):
     try:
         processing_started = time.monotonic()
         await _archive_news_items([item])
+        source_at = news_sources._news_timestamp(item.get("published_at"))
+        if source_at and source_at > datetime.now(timezone.utc):
+            logger.warning("NEWS_DEFERRED future source time id=%s", item.get("id"))
+            return False
         if await dedup.is_duplicate(item["id"], item["title"]):
             await _set_news_state(item.get("id"), "duplicate")
             return False
@@ -511,7 +515,7 @@ async def _run_edition(bot, kind, admin_id=None):
         header, body = formatter.fmt_hourly_header(now), formatter.fmt_hourly_body(analyses)
     elif kind == "WEEKLY":
         header, body = formatter.fmt_weekly(
-            analyses, await _get_fear_greed(), await storage.get_accuracy_stats(days=7))
+            analyses, await _get_fear_greed(), await storage.get_accuracy_stats(days=7, fixed_horizon=True, verified_only=True))
     elif kind == "MONTHLY":
         header, body = formatter.fmt_monthly(analyses)
     elif kind == "MORNING":
@@ -902,6 +906,8 @@ async def check_recommendations(bot=None, admin_id: str = None):
     results = []
     benchmark_cache = {}
     for rec in pending:
+        if not rec.get("identity"):
+            continue
         metrics = await asyncio.to_thread(
             charting.get_price_metrics,
             rec["ticker"],
@@ -910,7 +916,7 @@ async def check_recommendations(bot=None, admin_id: str = None):
             rec.get("recommendation", "long"),
             rec.get("horizon_hours", 24),
             benchmark=benchmark_for(rec["ticker"]),
-            benchmark_cache=benchmark_cache,
+            benchmark_cache=benchmark_cache, identity=rec["identity"],
         )
         if not metrics:
             logger.warning(
@@ -934,6 +940,9 @@ async def check_recommendations(bot=None, admin_id: str = None):
             evaluated_at=metrics["evaluated_at"],
             evaluation={**metrics, "net_pnl_percent": net, "round_trip_cost_bps": ROUND_TRIP_COST_BPS},
         )
+        if not -50 <= gross <= 50:
+            logger.warning("Track Record: signal %s requires price review", rec["id"])
+            continue
         results.append({
             "ticker": rec["ticker"],
             "recommendation": rec["recommendation"],

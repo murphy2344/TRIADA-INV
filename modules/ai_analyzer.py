@@ -41,6 +41,8 @@ SECONDARY_GROQ_MODEL = os.getenv("TRIADA_AI_LAST_RESORT_MODEL", GROQ_FALLBACK_MO
 # Cooldowns are process-local and automatically expire; no external service needed.
 _PROVIDER_COOLDOWNS: dict[tuple[str, str], float] = {}
 _PROVIDER_COOLDOWN_LOCK = threading.Lock()
+# The two polling jobs can overlap. Bound paid work, do not queue blocked threads.
+_QUEUE_SLOTS = threading.BoundedSemaphore(2)
 
 
 def _provider_is_cooling_down(provider: str, model: str) -> bool:
@@ -110,6 +112,8 @@ def _set_provider_cooldown(provider: str, model: str, exc: Exception, code: str)
     if code == "429" or "429" in message or "rate limit" in message or "quota" in message:
         # Daily token quota errors should not be retried every news cycle.
         seconds = _retry_delay(exc) or (22 * 3600 if ("tokens per day" in message or "tpd" in message) else 1800)
+    elif code in {"401", "403"}:
+        seconds = 900
     elif code in {"500", "502", "503", "504"} or any(
         marker in message for marker in ("500", "502", "503", "504", "service unavailable", "bad gateway")
     ):
@@ -464,7 +468,7 @@ def _obviously_nonfinancial(text: str) -> bool:
 
 
 class AnalysisDeferred(Exception):
-    """No provider was attempted. Leave the durable queue entry unchanged."""
+    """Capacity unavailable. Leave the durable queue entry unchanged."""
 
 
 def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict | None:
@@ -486,6 +490,17 @@ def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict 
 
     # Bounded cross-provider chain: Groq 120B -> Gemini Flash -> Gemini Lite
     # -> Groq 20B. No nested SDK retries; cooldowns skip unhealthy models.
+    if not queued:
+        return _route(prompt, category, queued=False)
+    if not _QUEUE_SLOTS.acquire(blocking=False):
+        raise AnalysisDeferred
+    try:
+        return _route(prompt, category, queued=True)
+    finally:
+        _QUEUE_SLOTS.release()
+
+
+def _route(prompt, category, *, queued):
     from modules import ops_events
     attempted = 0
     for position, (provider, model) in enumerate(_providers()):
@@ -500,6 +515,9 @@ def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict 
         if result is not None:
             ops_events.record("Анализ новостей", 1 if position else 0,
                               "резервная модель · " + provider if position else "основная модель")
+            if queued:
+                result["_analysis_provider"] = provider
+                result["_analysis_model"] = model
             return result
 
     if queued and not attempted:
@@ -507,6 +525,10 @@ def analyze(raw_text: str, category: str = "BREAKING", *, queued=False) -> dict 
     if attempted:
         ops_events.record("Анализ новостей", 2, "все попытки завершились ошибкой")
         logger.error("AI_EXHAUSTED category=%s providers_attempted=%s", category, attempted)
+        # A global outage is not an individual story failure. Keep the durable
+        # item eligible as soon as the first model recovers.
+        if queued and pause_seconds():
+            raise AnalysisDeferred
     return None
 
 

@@ -208,8 +208,10 @@ class PendingNewsQueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("COALESCE(retry_count, 0) < 10", query)
         self.assertIn("processed_at <= ?", query)
         # Nine retry tiers are passed as (retry_count, cutoff) pairs,
-        # followed by the live-news age cutoff and bounded page size.
-        self.assertEqual(len(params), 20)
+        # followed by the lower and upper UTC bounds and bounded page size.
+        self.assertEqual(len(params), 21)
+        self.assertIn("published_at <= ?", query)
+        self.assertLess(params[-3], params[-2])
         self.assertEqual([params[index] for index in range(0, 18, 2)], list(range(1, 10)))
         self.assertTrue(all(isinstance(params[index], datetime) for index in range(1, 18, 2)))
         self.assertTrue(all(params[index].tzinfo == timezone.utc for index in range(1, 18, 2)))

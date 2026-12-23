@@ -720,10 +720,13 @@ const previewTrackRecord: TrackRecordData = {
 };
 
 function HistoryScreen({ data }: { data: TrackRecordData | null }) {
-  const filters = [["all", "Все"], ["open", "В ожидании"], ["checked", "Оценены"], ["legacy", "Ранние записи"]] as const;
+  const filters = [["all", "Все"], ["open", "В ожидании"], ["checked", "Оценены"], ["legacy", "Вне оценки"]] as const;
   const [filter, setFilter] = useState<(typeof filters)[number][0]>("all");
-  const records = (data?.records ?? []).filter(item => filter === "all" ||
-    (filter === "open" ? !item.checked : filter === "legacy" ? item.checked && !item.evaluated_at : item.checked && item.evaluated_at));
+  const records = (data?.records ?? []).filter(item => {
+    const status = item.quality === "review" || item.quality === "expired" ? "legacy"
+      : !item.checked ? "open" : item.evaluated_at ? "checked" : "legacy";
+    return filter === "all" || filter === status;
+  });
   const stats = data?.stats;
   return <>
     <header className="view-heading"><h1>Track Record</h1></header>
@@ -733,9 +736,17 @@ function HistoryScreen({ data }: { data: TrackRecordData | null }) {
         <div><dt>Верное направление</dt><dd>{stats.accuracy_pct == null ? "—" : `${stats.accuracy_pct}%`}</dd><small>{stats.correct} из {stats.total}</small></div>
         <div><dt>После издержек</dt><dd>{fmtChange(stats.avg_net_pct)}</dd><small>Выборка {stats.net_count ?? 0}</small></div>
         <div><dt>К ориентиру</dt><dd>{stats.avg_excess_pct == null ? "—" : `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2, signDisplay: "exceptZero" }).format(stats.avg_excess_pct)} п.п.`}</dd><small>Совпали окна у {stats.benchmark_count ?? 0}</small></div>
-        <div><dt>В ожидании оценки</dt><dd>{stats.pending}</dd><small>Ранние записи · {stats.legacy ?? 0}</small></div>
+        <div><dt>В ожидании оценки</dt><dd>{stats.pending}</dd><small>Вне оценки · {stats.excluded ?? stats.legacy ?? 0}</small></div>
       </dl> : <p className="empty-state">Статистика пока недоступна.</p>}
+      {stats?.evidence && <details className="original-edition">
+        <summary>Проверка результатов · {stats.total} из {stats.recorded}</summary>
+        <p>Медиана после затрат {fmtChange(stats.evidence.median_net)} · в плюсе {stats.evidence.positive} из {stats.evidence.n}</p>
+        {stats.evidence.groups.map(group => <p key={group.label}>{group.label} · {group.n} оценок · верно {group.hit}% · после затрат {fmtChange(group.net)} из {group.net_count}</p>)}
+        {stats.evidence.stress != null && <p>При удвоении затрат до 0,40% за оборот средний результат был бы {fmtChange(stats.evidence.stress)}.</p>}
+      </details>}
+      {stats && !stats.total && !!stats.excluded && <p>Пока нет сопоставимых результатов. История сохранена в разделе «Вне оценки».</p>}
       <details className="original-edition"><summary>Методика и уверенность модели</summary>
+        <p>Вход по последней закрытой минуте Yahoo Finance, выход по полной часовой свече. Модель затрат — 0,20% за оборот. Без подтверждения инструмента, при движении свыше 50% по модулю или отсутствии данных спустя 12 дней сигнал исключается из оценки. Ранние записи сохранены отдельно.</p>
         <p>Показаны средние по оценённым сигналам. Издержки моделируются для каждого сигнала отдельно. Сравнение с SPY или BTC-USD учитывает только совпавшие окна и направление сигнала. Окна могут пересекаться. Результаты годятся для оценки сигналов и не отражают доходность портфеля.</p>
         <p>Сравнение уверенности модели с долей верных направлений. Малые выборки недостаточны для выводов.</p>
         {(stats?.calibration ?? []).map(bucket => <div className="track-calibration" key={bucket.range}>
@@ -751,7 +762,8 @@ function HistoryScreen({ data }: { data: TrackRecordData | null }) {
       <span>
         <b>{item.ticker || "Рынок"} · {item.recommendation.toUpperCase()}</b>
         {item.subject && <small>{item.subject}</small>}
-        <small>{item.horizon_hours ?? "—"} ч · {item.evaluated_at ? new Date(item.evaluated_at).toLocaleString("ru-RU") : item.checked ? "Прежняя методика" : "Ожидает оценки"}</small>
+        {item.quote_end && <small>Yahoo Finance · {item.quote_identity} · {new Date(item.quote_end).toLocaleString("ru-RU")}</small>}
+        <small>{item.horizon_hours ?? "—"} ч · {item.quality === "review" ? "Вне оценки · нужна сверка цен" : item.quality === "expired" ? "Нет сопоставимых данных" : item.evaluated_at ? new Date(item.evaluated_at).toLocaleString("ru-RU") : item.checked ? "Прежняя методика" : "Ожидает оценки"}</small>
         {item.benchmark_symbol && item.benchmark_pnl_percent != null && <small>Ориентир {item.benchmark_symbol} · {fmtChange(item.benchmark_pnl_percent)}</small>}
         {item.net_pnl_percent != null && <small>После модели издержек в {item.round_trip_cost_bps} б.п. · {fmtChange(item.net_pnl_percent)}</small>}
       </span>

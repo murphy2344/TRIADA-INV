@@ -1063,11 +1063,11 @@ main.returning { animation: none; background: var(--bg); box-shadow: -8px 0 28px
 /* Secondary actions share the navigation rail's surface and type contrast. */
 .app-shell :is(.text-action, .event-more, .ticker-link) {
   display: inline-flex; align-items: center; justify-content: center;
-  gap: 5px; min-height: 40px; padding: 8px 13px;
+  gap: 5px; min-height: 44px; padding: 8px 13px;
   background: #232326; border: 1px solid #ffffff0f; border-radius: 15px;
   font-size: 13px; font-weight: 560; line-height: 1.2; color: #eeeef1; text-decoration: none; text-align: center;
 }
-.app-shell .ticker-link { min-height: 34px; padding: 6px 10px; border-radius: 12px; }
+.app-shell .ticker-link { min-height: 44px; min-width: 44px; padding: 6px 10px; border-radius: 12px; }
 .app-shell .text-action svg { flex: none; color: #c5c5cc; }
 .app-shell .directory-pagination {
   display: grid; grid-template-columns: 1fr auto 1fr; gap: 4px;
@@ -1103,7 +1103,6 @@ main.returning { animation: none; background: var(--bg); box-shadow: -8px 0 28px
     transition: scale 75ms ease-out, background-color 85ms ease-out; scale: .966;
   }
   .app-shell :is(.directory-open, .market-brief, .asset-row, .quote-card):enabled:is(:active, [data-pressed]) { scale: .988; }
-  .price-update { animation: price-in 220ms var(--settle); }
   .skeleton { animation: skeleton-pulse 950ms ease-in-out alternate infinite; }
   .asset-hero, .chart-workspace[open] { animation: open-detail 280ms var(--settle); }
 }
@@ -1119,5 +1118,7 @@ main.returning { animation: none; background: var(--bg); box-shadow: -8px 0 28px
 .app-shell .directory-star { color: #b6b6bd; }
 .app-shell .directory-star[aria-pressed=true] { color: #ffd17a; }
 @media (prefers-reduced-motion: no-preference) {
-  .directory-row { animation: price-in 180ms var(--settle); }
+  .directory-row { animation: price-in 160ms var(--settle); }
+  .app-shell .directory-pagination button:enabled:active { background: #48484d; }
+  .app-shell .price-update { animation: price-in 160ms ease-out; }
 }

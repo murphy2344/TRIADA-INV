@@ -1,5 +1,14 @@
 """Signal horizons and metrics used by the recommendation track record."""
 
+# signal_id carries a versioned quote reference without altering historical rows
+# or the replicated PostgreSQL/SQLite schema. The suffix is the capture time.
+ENTRY_PREFIX = "yf1m:"
+VERIFIED = """substr(signal_id, 1, 5) = 'yf1m:' AND substr(ticker, length(ticker)-1) <> '=F'
+    AND recommendation IN ('long','short') AND price_at_post > 0"""
+SCORED = f"""({VERIFIED} AND evaluated_at IS NOT NULL AND price_after > 0
+    AND abs(pnl_percent) <= 50 AND correct IS NOT NULL)"""
+
+
 HORIZONS = {
     "macro": 72,
     "earnings": 24,
@@ -37,3 +46,26 @@ def benchmark_for(ticker: str) -> str | None:
     if ticker in _CRYPTO_USD:
         return "BTC-USD"
     return None
+
+
+def evidence(rows):
+    """Descriptive signal data only. Confidence is not a calibrated probability."""
+    from statistics import mean, median
+    from collections import defaultdict
+
+    buckets = defaultdict(list)
+    net = []
+    for direction, hours, correct, after_cost in rows:
+        buckets[direction.upper()].append((correct, after_cost))
+        buckets[f"{hours} ч"].append((correct, after_cost))
+        if after_cost is not None:
+            net.append(after_cost)
+    groups = []
+    for label, sample in sorted(buckets.items()):
+        costs = [v for _, v in sample if v is not None]
+        groups.append(dict(label=label, n=len(sample), hit=round(100 * mean(v for v, _ in sample), 1),
+                           net=round(mean(costs), 3) if costs else None, net_count=len(costs)))
+    return dict(n=len(net), positive=sum(v > 0 for v in net),
+                median_net=round(median(net), 3) if net else None,
+                stress=round(mean(net) - ROUND_TRIP_COST_BPS / 100, 3) if net else None,
+                groups=groups)

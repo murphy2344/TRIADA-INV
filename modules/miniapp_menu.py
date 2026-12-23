@@ -25,7 +25,18 @@ def miniapp_url() -> str:
 
 def valid_symbol(value: str) -> str:
     ticker = str(value or "").strip().upper()
+    if ticker in {"NONE", "NULL", "NAN", "UNDEFINED"}:
+        return ""
     return ticker if re.fullmatch(r"(?=.*[A-Z0-9])[A-Z0-9.^=-]{1,15}", ticker) else ""
+
+
+# News matching only. Do not silently convert prices, funds or share classes.
+_NEWS_KEYS = {"BTC": "BTC-USD", "ETH": "ETH-USD", "BRK.B": "BRK-B", "BRK.A": "BRK-A"}
+
+
+def news_key(value) -> str:
+    symbol = valid_symbol(value) if isinstance(value, str) else ""
+    return _NEWS_KEYS.get(symbol, symbol)
 
 
 def asset_link(bot_username: str, ticker: str) -> str:

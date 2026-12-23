@@ -184,7 +184,7 @@ class Monitor:
             guarded(web()), guarded(group(self.bot, group_id)), guarded(resources.panels(manual, self.cache), 8))
         stats, accuracy = (None, None)
         if full:
-            stats, accuracy = await asyncio.gather(guarded(storage.get_today_stats()), guarded(storage.get_accuracy_stats(days=7)))
+            stats, accuracy = await asyncio.gather(guarded(storage.get_today_stats()), guarded(storage.get_accuracy_stats(days=7, fixed_horizon=True, verified_only=True)))
         check("PostgreSQL", db is not None, "нет ответа" if db_compat.is_postgres() else "не настроен")
         check("Upstash Redis", pong == "PONG", "нет ответа" if dedup.USE_REDIS else "не настроен")
         if os.getenv("RENDER_EXTERNAL_URL"):

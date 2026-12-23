@@ -322,6 +322,7 @@ def _fetch_yfinance_history(
     start=None,
     end=None,
     auto_adjust: bool | None = None,
+    require_identity: bool = False,
 ):
     """Fetch Yahoo history through one process-wide lock and shared cooldown.
 
@@ -389,7 +390,16 @@ def _fetch_yfinance_history(
                 history_kwargs["interval"] = interval
             if auto_adjust is not None:
                 history_kwargs["auto_adjust"] = auto_adjust
-            data = yf.Ticker(ticker).history(**history_kwargs)
+            instrument = yf.Ticker(ticker)
+            data = instrument.history(**history_kwargs)
+            if require_identity and data is not None and not data.empty:
+                meta = instrument.history_metadata or {}
+                identity = [meta.get(k) for k in ("symbol", "exchangeName", "currency", "instrumentType")]
+                if not all(isinstance(v, str) and v and "|" not in v for v in identity):
+                    return None
+                if identity[0].upper() != ticker or identity[3] == "FUTURE":
+                    return None
+                data.attrs["quote_identity"] = "/".join(identity)
         except Exception as exc:
             message = str(exc).lower()
             rate_limited = any(
@@ -663,7 +673,7 @@ _TWELVE_DATA_SYMBOL_MAP = {
     "JPY=X": "USD/JPY",
     "GC=F": "XAU/USD",
     "SI=F": "XAG/USD",
-    "CL=F": "WTI",
+    # WTI may resolve to an equity. Never substitute it for NYMEX CL.
     "BZ=F": "BRENT",
     "BTC-USD": "BTC/USD",
     "ETH-USD": "ETH/USD",
@@ -719,7 +729,7 @@ def _fetch_finnhub_price(ticker: str) -> float | None:
 
 
 def _fetch_twelve_data_quote(ticker: str):
-    if not TWELVE_DATA_API_KEY:
+    if not TWELVE_DATA_API_KEY or ticker == "CL=F":
         return None
     try:
         response = requests.get(
@@ -759,6 +769,35 @@ def _fetch_fallback_price(ticker: str) -> float | None:
     return _fetch_finnhub_price(ticker) or _fetch_twelve_data_price(ticker)
 
 
+def signal_entry(symbol, *, now=None):
+    """Last completed raw minute on the same feed used by get_price_metrics."""
+    from datetime import datetime, timedelta, timezone
+
+    now = now or datetime.now(timezone.utc)
+    if not symbol or symbol.endswith("=F"):
+        # Continuous futures can change contracts between entry and exit.
+        return None
+    try:
+        bars = _fetch_yfinance_history(symbol, period="1d", interval="1m", auto_adjust=False, require_identity=True)
+        if bars is None or bars.empty or bars.index.tz is None:
+            return None
+        closes = bars["Close"].dropna().sort_index()
+        closes = closes[closes.index <= now - timedelta(minutes=1)]
+        if closes.empty:
+            return None
+        end = closes.index[-1].to_pydatetime().astimezone(timezone.utc) + timedelta(minutes=1)
+        price = _valid_quote_price(closes.iloc[-1])
+        if price is None or now - end > timedelta(minutes=5):
+            return None
+        identity = bars.attrs.get("quote_identity")
+        if not identity or identity.split("/")[0].upper() != symbol:
+            return None
+        return price, end.isoformat(), identity
+    except Exception as exc:
+        logger.warning("Signal entry unavailable for %s (%s)", symbol, type(exc).__name__)
+        return None
+
+
 def get_current_price(ticker_raw: str) -> float | None:
     """Текущая цена актива — для трек-рекорда рекомендаций."""
     ticker = resolve_ticker(ticker_raw)
@@ -787,6 +826,7 @@ def get_price_metrics(
     *,
     benchmark: str | None = None,
     benchmark_cache: dict | None = None,
+    identity: str | None = None,
 ) -> dict | None:
     """Return PnL and adverse price movement only since a signal was posted."""
     from datetime import datetime, timedelta, timezone
@@ -798,7 +838,10 @@ def get_price_metrics(
         # Signals are checked after horizons of at most several days. One month
         # of hourly candles covers the period while avoiding a year of unrelated
         # price history in the drawdown calculation.
-        data = _fetch_yfinance_history(ticker, period="1mo", interval="1h", auto_adjust=False)
+        data = _fetch_yfinance_history(ticker, period="1mo", interval="1h", auto_adjust=False,
+                                       require_identity=bool(identity))
+        if identity and (data is None or data.attrs.get("quote_identity") != identity):
+            return None
         if data is None or data.empty or "Close" not in data.columns:
             return None
 
@@ -821,6 +864,8 @@ def get_price_metrics(
             logger.warning("get_price_metrics: no candles since signal entry for %s", ticker)
             return None
 
+        if identity and "Stock Splits" in data and data["Stock Splits"].fillna(0).ne(0).any():
+            return None
         closes = data["Close"].dropna()
         if closes.empty:
             return None

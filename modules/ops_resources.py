@@ -87,6 +87,13 @@ def metric(rows, issues, history, now, name, used, limit=None, unit="", *, trend
     issues[name] = (level, text)
 
 
+def memory_mib():
+    try:
+        return round(int((CG / "memory.current").read_text()) / MIB, 2)
+    except (OSError, ValueError):
+        return None
+
+
 def local(rows, issues, history, now, previous):
     def read(name):
         try:
@@ -95,6 +102,18 @@ def local(rows, issues, history, now, previous):
             return ""
     memory = number(read("memory.current"))
     ceiling = number(read("memory.max"))
+    peak = number(read("memory.peak"))
+    if peak is not None:
+        rows.append(f"Пик памяти контейнера · {peak/MIB:.1f} МиБ")
+    try:
+        kills = int(dict(line.split() for line in read("memory.events").splitlines())["oom_kill"])
+        before = previous.get("kills", kills)
+        previous["kills"] = kills
+        rows.append(f"Остановки из-за памяти · {kills}")
+        if kills > before:
+            issues["Память контейнера"] = (2, f"Новых остановок · {kills-before}")
+    except (KeyError, ValueError):
+        pass
     metric(rows, issues, history, now, "ОЗУ контейнера", memory/MIB if memory is not None else None,
            ceiling/MIB if ceiling else None, " МиБ")
     try:

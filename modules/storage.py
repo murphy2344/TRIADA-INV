@@ -1,4 +1,5 @@
 from modules import db_compat, failover
+from modules.track_record import ENTRY_PREFIX, VERIFIED, SCORED
 import logging
 from config.config import DB_PATH
 import os
@@ -268,10 +269,11 @@ async def save_recommendation(
     ticker: str,
     subject: str,
     recommendation: str,
-    price_at_post: float,
+    price_at_post: float | None,
     category: str = "market_move",
     confidence: float | None = None,
     source: str = "",
+    *, quote_end: str | None = None, quote_identity: str | None = None,
 ):
     """Сохраняет рекомендацию с ценой на момент публикации — для последующей
     проверки трек-рекорда через 24 часа. Вызывается только когда есть тикер
@@ -289,7 +291,9 @@ async def save_recommendation(
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     ticker, subject, recommendation, price_at_post,
-                    f"{ticker}:{now.isoformat()}", now.isoformat(), category,
+                    (f"{ENTRY_PREFIX}{quote_end}|{quote_identity}|{ticker}:{now.isoformat()}"
+                     if quote_end and quote_identity else f"{ticker}:{now.isoformat()}"),
+                    now.isoformat(), category,
                     confidence, source, horizon_for(category),
                 ),
             )
@@ -306,15 +310,16 @@ async def get_unchecked_recommendations(older_than_hours: int | None = None) -> 
         if older_than_hours is None:
             query = (
                 "SELECT id, ticker, recommendation, price_at_post, category, confidence, "
-                "source, horizon_hours, posted_at, entry_time FROM recommendations "
-                "WHERE checked = 0 AND datetime('now') >= "
+                "source, horizon_hours, posted_at, entry_time, signal_id FROM recommendations "
+                f"WHERE checked = 0 AND {VERIFIED} AND posted_at >= datetime('now', ? || ' days') "
+                "AND datetime('now') >= "
                 "datetime(COALESCE(entry_time, posted_at), '+' || COALESCE(horizon_hours, 24) || ' hours')"
             )
-            params = ()
+            params = ("-12",)
         else:
             query = (
                 "SELECT id, ticker, recommendation, price_at_post, category, confidence, "
-                "source, horizon_hours, posted_at, entry_time FROM recommendations "
+                "source, horizon_hours, posted_at, entry_time, signal_id FROM recommendations "
                 "WHERE checked = 0 AND posted_at <= datetime('now', ? || ' hours')"
             )
             params = (f"-{older_than_hours}",)
@@ -328,6 +333,7 @@ async def get_unchecked_recommendations(older_than_hours: int | None = None) -> 
                     "price_at_post": r[3], "category": r[4] or "market_move",
                     "confidence": r[5], "source": r[6] or "",
                     "horizon_hours": r[7] or 24, "posted_at": r[8], "entry_time": r[9],
+                    "identity": (r[10] or "").partition("|")[2].partition("|")[0],
                 }
                 for r in rows
             ]
@@ -368,9 +374,9 @@ async def update_recommendation_result(
 
 
 @failover.operation("recommendations", write=False)
-async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> dict:
+async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False, verified_only: bool = False) -> dict:
     """% попаданий рекомендаций за последние N дней — для weekly recap и /status."""
-    horizon_filter = "AND evaluated_at IS NOT NULL " if fixed_horizon else ""
+    horizon_filter = f"AND {SCORED} " if verified_only else ("AND evaluated_at IS NOT NULL " if fixed_horizon else "")
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT COUNT(*), SUM(correct), AVG(pnl_percent), COUNT(net_pnl_percent), AVG(net_pnl_percent), "
@@ -384,18 +390,29 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> d
             accuracy = round(correct / total * 100) if total else None
             async with db.execute(
                 "SELECT COUNT(*), "
-                "SUM(CASE WHEN checked = 0 THEN 1 ELSE 0 END) "
+                "SUM(CASE WHEN checked = 0 THEN 1 ELSE 0 END), "
+                f"SUM(CASE WHEN checked = 0 AND {VERIFIED} AND posted_at >= datetime('now', ? || ' days') THEN 1 ELSE 0 END) "
                 "FROM recommendations WHERE posted_at >= datetime('now', ? || ' days')",
-                (f"-{days}",),
+                ("-12", f"-{days}"),
             ) as all_cursor:
                 all_row = await all_cursor.fetchone()
+            pending = (all_row[2] if verified_only else all_row[1]) or 0
+            diagnostics = {}
+            if verified_only:
+                from modules.track_record import evidence
+                async with db.execute(
+                    "SELECT recommendation, horizon_hours, correct, net_pnl_percent FROM recommendations "
+                    f"WHERE checked = 1 AND {SCORED} AND posted_at >= datetime('now', ? || ' days')",
+                    (f"-{days}",),
+                ) as sample:
+                    diagnostics["evidence"] = evidence(await sample.fetchall())
             calibration = []
             if fixed_horizon:
                 async with db.execute(
                     "SELECT CASE WHEN confidence < 0.5 THEN 0 WHEN confidence < 0.7 THEN 1 "
                     "WHEN confidence < 0.9 THEN 2 ELSE 3 END AS bucket, COUNT(*), AVG(confidence), AVG(CAST(correct AS REAL)) "
                     "FROM recommendations WHERE checked = 1 AND evaluated_at IS NOT NULL AND correct IS NOT NULL "
-                    "AND confidence >= 0 AND confidence <= 1 AND posted_at >= datetime('now', ? || ' days') "
+                    f"{horizon_filter}AND confidence >= 0 AND confidence <= 1 AND posted_at >= datetime('now', ? || ' days') "
                     "GROUP BY 1 ORDER BY 1", (f"-{days}",),
                 ) as confidence_cursor:
                     labels = ("0–49%", "50–69%", "70–89%", "90–100%")
@@ -405,6 +422,7 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> d
                         for bucket, n, expected, actual in await confidence_cursor.fetchall()
                     ]
             return {
+                **diagnostics,
                 # total remains the count of checked records for backward compatibility.
                 "total": total,
                 "correct": correct,
@@ -416,14 +434,15 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False) -> d
                 "avg_excess_pct": round(row[6], 2) if row[6] is not None else None,
                 "calibration": calibration,
                 "recorded": all_row[0] or 0,
-                "pending": all_row[1] or 0,
+                "pending": pending,
+                "excluded": max(0, (all_row[0] or 0) - pending - total) if verified_only else 0,
                 "legacy": max(0, (all_row[0] or 0) - (all_row[1] or 0) - total) if fixed_horizon else 0,
             }
 
 
 @failover.operation("recommendations", write=False)
-async def get_track_record_by_category(days: int = 7, *, fixed_horizon: bool = False) -> list[dict]:
-    horizon_filter = "AND evaluated_at IS NOT NULL " if fixed_horizon else ""
+async def get_track_record_by_category(days: int = 7, *, fixed_horizon: bool = False, verified_only: bool = False) -> list[dict]:
+    horizon_filter = f"AND {SCORED} " if verified_only else ("AND evaluated_at IS NOT NULL " if fixed_horizon else "")
     async with db_compat.connect(DB_PATH) as db:
         async with db.execute(
             "SELECT category, COUNT(*), SUM(correct), AVG(pnl_percent) "
@@ -445,7 +464,7 @@ async def get_track_record_by_category(days: int = 7, *, fixed_horizon: bool = F
 
 
 @failover.operation("recommendations", write=False)
-async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[dict]:
+async def get_recent_recommendations(days: int = 30, limit: int = 100, *, verified_only: bool = False) -> list[dict]:
     """Return a bounded, newest-first Track Record feed for the Mini App."""
     safe_days = max(1, min(int(days), 365))
     safe_limit = max(1, min(int(limit), 200))
@@ -454,13 +473,16 @@ async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[d
             "SELECT id, ticker, subject, recommendation, price_at_post, price_after, "
             "pnl_percent, max_drawdown_percent, checked, correct, confidence, "
             "source, horizon_hours, posted_at, category, entry_time, evaluated_at, benchmark_symbol, "
-            "benchmark_start, benchmark_pnl_percent, matched_excess_percent, round_trip_cost_bps, net_pnl_percent "
+            "benchmark_start, benchmark_pnl_percent, matched_excess_percent, round_trip_cost_bps, net_pnl_percent, "
+            f"CASE WHEN checked = 1 AND {SCORED} THEN 'scored' "
+            f"WHEN checked = 0 AND {VERIFIED} AND posted_at >= datetime('now', ? || ' days') THEN 'pending' "
+            f"WHEN checked = 0 AND {VERIFIED} THEN 'expired' ELSE 'review' END, signal_id "
             "FROM recommendations WHERE posted_at >= datetime('now', ? || ' days') "
             "ORDER BY posted_at DESC LIMIT ?",
-            (f"-{safe_days}", safe_limit),
+            ("-12", f"-{safe_days}", safe_limit),
         ) as cursor:
             rows = await cursor.fetchall()
-    return [
+    records = [
         {
             "id": row[0], "ticker": row[1] or "", "subject": row[2] or "",
             "recommendation": row[3] or "neutral", "price_at_post": row[4],
@@ -473,9 +495,19 @@ async def get_recent_recommendations(days: int = 30, limit: int = 100) -> list[d
             "benchmark_symbol": row[17], "benchmark_start": str(row[18]) if row[18] else None,
             "benchmark_pnl_percent": row[19], "matched_excess_percent": row[20],
             "round_trip_cost_bps": row[21], "net_pnl_percent": row[22],
+            "quality": row[23],
+            "quote_identity": (row[24] or "").partition("|")[2].partition("|")[0] or None,
+            "quote_end": row[24][len(ENTRY_PREFIX):].split("|")[0] if (row[24] or "").startswith(ENTRY_PREFIX) else None,
         }
         for row in rows
     ]
+    if verified_only:
+        for record in records:
+            if record["quality"] in ("review", "expired"):
+                for key in ("price_at_post", "price_after", "correct", "pnl_percent", "net_pnl_percent",
+                            "max_drawdown_percent", "matched_excess_percent", "benchmark_pnl_percent"):
+                    record[key] = None
+    return records
 
 
 @failover.operation("bot_meta", write=False)
@@ -728,11 +760,15 @@ async def archive_news_items(items: list[dict]) -> int:
     if not items:
         return 0
     import json
+    from modules.news_sources import _news_timestamp
+    from datetime import timezone
     archived = 0
     async with db_compat.connect(DB_PATH) as db:
         for item in items:
             news_id = str(item.get("id") or "").strip()
             title = str(item.get("title") or "").strip()
+            source_time = _news_timestamp(item.get("published_at"))
+            published = source_time.astimezone(timezone.utc).isoformat() if source_time else ""
             if not news_id or not title:
                 continue
             await db.execute(
@@ -759,7 +795,7 @@ async def archive_news_items(items: list[dict]) -> int:
                 (
                     news_id, title, str(item.get("source") or ""),
                     str(item.get("source_domain") or ""), str(item.get("url") or ""),
-                    str(item.get("summary") or ""), str(item.get("published_at") or ""),
+                    str(item.get("summary") or ""), published,
                     int(item.get("source_count") or 1),
                     json.dumps(item.get("corroborating_sources") or [], ensure_ascii=False),
                 ),
@@ -837,14 +873,14 @@ async def get_pending_news(limit: int = 100) -> list[dict]:
                 OR (processing_status = 'failed' AND COALESCE(retry_count, 0) < 10
                     AND ({retry_sql}))
             )
-              AND (published_at IS NULL OR published_at = '' OR published_at >= ?)
+              AND (published_at IS NULL OR published_at = '' OR (published_at >= ? AND published_at <= ?))
             ORDER BY
                 CASE WHEN published_at IS NULL OR published_at = '' THEN 1 ELSE 0 END,
                 published_at DESC,
                 first_seen_at DESC
             LIMIT ?
             """,
-            (*retry_params, cutoff, safe_limit),
+            (*retry_params, cutoff, now.isoformat(), safe_limit),
         ) as cursor:
             rows = await cursor.fetchall()
     result = []
