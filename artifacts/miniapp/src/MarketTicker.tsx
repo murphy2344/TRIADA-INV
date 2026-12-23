@@ -77,8 +77,17 @@ export function MarketTicker({ quotes, onSelect }: {
       previous = now;
       frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    const resume = () => {
+      cancelAnimationFrame(frame);
+      previous = 0;
+      if (!document.hidden) frame = requestAnimationFrame(tick);
+    };
+    document.addEventListener("visibilitychange", resume);
+    resume();
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [copies, paused, reducedMotion]);
 
   if (!valid.length) return null;

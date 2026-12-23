@@ -504,9 +504,9 @@ async def _load_market_symbols(user_id: int):
 
 async def _load_track_record():
     return await asyncio.gather(
-        storage.get_accuracy_stats(days=30, fixed_horizon=True),
-        storage.get_track_record_by_category(days=30, fixed_horizon=True),
-        storage.get_recent_recommendations(days=30, limit=100),
+        storage.get_accuracy_stats(days=30, fixed_horizon=True, verified_only=True),
+        storage.get_track_record_by_category(days=30, fixed_horizon=True, verified_only=True),
+        storage.get_recent_recommendations(days=30, limit=100, verified_only=True),
     )
 
 

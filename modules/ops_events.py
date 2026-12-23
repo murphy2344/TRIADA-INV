@@ -74,6 +74,10 @@ def delivery(ok):
 
 
 async def run_job(job_id, fn, *args, **kwargs):
+    import logging
+    from modules.ops_resources import memory_mib
+    start_memory = memory_mib()
+    started = time.monotonic()
     context = {"failed": False}
     token = _run.set(context)
     label = JOBS.get(job_id, "Задача")
@@ -87,6 +91,12 @@ async def run_job(job_id, fn, *args, **kwargs):
         return result
     finally:
         _run.reset(token)
+        end_memory = memory_mib()
+        if start_memory is not None and end_memory is not None:
+            logging.getLogger(__name__).info(
+                "JOB_PROFILE job=%s seconds=%.2f container_start_mib=%s container_end_mib=%s",
+                job_id, time.monotonic()-started, start_memory, end_memory,
+            )
 
 
 def attach(scheduler):

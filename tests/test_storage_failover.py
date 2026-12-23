@@ -207,6 +207,33 @@ class StorageFailoverTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(failover, "MAX_BYTES", 128), self.assertRaises(BackupUnavailable):
                 await failover.checkpoint(pg, "recommendations")
 
+    async def test_public_scoring_survives_failover(self):
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).isoformat()
+        await storage.save_recommendation("NVDA", "priced", "long", 100, confidence=.8,
+                                          quote_end=stamp, quote_identity="NVDA/NMS/USD/EQUITY")
+        rec, = await storage.get_recent_recommendations(verified_only=True)
+        self.assertEqual(rec["quality"], "pending")
+        self.assertEqual(await storage.get_unchecked_recommendations(), [])
+        await storage.update_recommendation_result(rec["id"], 102, True, 2, evaluated_at=stamp,
+                                                  evaluation={"net_pnl_percent":1.8,"round_trip_cost_bps":20})
+        await storage.save_recommendation("CL=F", "unmatched", "short", None)
+        async def verify():
+            stats = await storage.get_accuracy_stats(verified_only=True, fixed_horizon=True)
+            self.assertEqual((stats["total"], stats["excluded"], stats["pending"]), (1, 1, 0))
+            self.assertEqual(stats["evidence"]["median_net"], 1.8)
+            self.assertEqual((await storage.get_track_record_by_category(verified_only=True))[0]["count"], 1)
+        await verify()
+        # This table is checkpointed in the background. A partial checkpoint
+        # must fail closed rather than serving an older or mixed cohort.
+        with self.outage(), self.assertRaises(BackupUnavailable):
+            await verify()
+        failover.primary_down_until = 0
+        await failover.refresh("recommendations")
+        self.assertEqual(await failover.fields("recommendations", "phase"), ["clean"])
+        with self.outage():
+            await verify()
+
     async def test_report_and_analytics_during_outage(self):
         with self.outage():
             self.assertFalse(await storage.is_published("abc"))

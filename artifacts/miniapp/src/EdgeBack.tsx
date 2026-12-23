@@ -74,7 +74,10 @@ export function EdgeBack({ back, preview }: { back: () => void; preview?: HTMLEl
       };
       if (!distance || reduced.matches) return complete();
       if (frame) { cancelAnimationFrame(frame); paint(); }
-      const timing = { duration: commit ? 185 : 220, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" as const };
+      // Near the end of a long swipe leave only a short settling motion.
+      const remaining = commit ? width - distance : distance;
+      const duration = Math.round(115 + Math.min(1, remaining / width) * 125);
+      const timing = { duration, easing: "cubic-bezier(.2,.8,.2,1)", fill: "forwards" as const };
       if (preview) reveal = preview.animate([
         { transform: preview.style.transform }, { transform: "translateX(" + (commit ? 0 : -width * .18) + "px)" },
       ], timing);
@@ -124,6 +127,7 @@ export function EdgeBack({ back, preview }: { back: () => void; preview?: HTMLEl
     handle.addEventListener("pointercancel", cancel);
     window.addEventListener("pointerdown", interrupt, true);
     window.addEventListener("blur", reset);
+    window.addEventListener("orientationchange", reset);
     return () => {
       reset();
       handle.removeEventListener("pointerdown", down);
@@ -133,6 +137,7 @@ export function EdgeBack({ back, preview }: { back: () => void; preview?: HTMLEl
       handle.removeEventListener("pointercancel", cancel);
       window.removeEventListener("pointerdown", interrupt, true);
       window.removeEventListener("blur", reset);
+      window.removeEventListener("orientationchange", reset);
     };
   }, [preview]);
   return <div ref={edge} className="back-edge" aria-hidden="true"><ChevronLeft size={24}/></div>;

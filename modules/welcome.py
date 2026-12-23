@@ -102,6 +102,9 @@ class Card:
 
 def pulse_cards(rows, now, holdings=(), watching=(), *, only=None):
     """Select up to five distinct published stories. Never infer a price move."""
+    holdings = set(map(miniapp_menu.news_key, holdings))
+    watching = set(map(miniapp_menu.news_key, watching))
+    only = miniapp_menu.news_key(only)
     candidates = []
     for row in rows:
         analysis = row.get("analysis")
@@ -127,7 +130,7 @@ def pulse_cards(rows, now, holdings=(), watching=(), *, only=None):
         symbols = []
         affected = analysis.get("affected_assets")
         for value in [analysis.get("ticker"), *(affected if isinstance(affected, list) else [])]:
-            symbol = miniapp_menu.valid_symbol(value) if isinstance(value, str) else ""
+            symbol = miniapp_menu.news_key(value)
             if symbol and symbol not in ("NONE", "NULL", "NAN") and symbol not in symbols:
                 symbols.append(symbol)
         if only and only not in symbols:

@@ -617,13 +617,14 @@ async def cmd_news(update: Update, context: ContextTypes.DEFAULT_TYPE):
         portfolio, watchlist, stories = await asyncio.gather(
             storage.get_portfolio(user_id), storage.get_watchlist(user_id), storage.get_recent_news(limit=100),
         )
-        owned = {item["ticker"].upper() for item in portfolio}
-        watched = {ticker.upper() for ticker in watchlist}
+        owned = {miniapp_menu.news_key(item["ticker"]) for item in portfolio}
+        watched = {miniapp_menu.news_key(ticker) for ticker in watchlist}
         rows = []
         for story in stories:
             analysis = story.get("analysis") or {}
-            assets = {asset.strip().upper() for asset in [analysis.get("ticker"), *(analysis.get("affected_assets") or [])]
-                      if isinstance(asset, str)}
+            related = analysis.get("affected_assets")
+            assets = {miniapp_menu.news_key(asset) for asset in
+                      [analysis.get("ticker"), *(related if isinstance(related, list) else [])]} - {""}
             holdings = sorted(assets & owned)
             saved = sorted(assets & watched)
             if holdings or saved:

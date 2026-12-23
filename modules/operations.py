@@ -184,7 +184,7 @@ class Monitor:
             guarded(web()), guarded(group(self.bot, group_id)), guarded(resources.panels(manual, self.cache), 8))
         stats, accuracy = (None, None)
         if full:
-            stats, accuracy = await asyncio.gather(guarded(storage.get_today_stats()), guarded(storage.get_accuracy_stats(days=7)))
+            stats, accuracy = await asyncio.gather(guarded(storage.get_today_stats()), guarded(storage.get_accuracy_stats(days=7, fixed_horizon=True, verified_only=True)))
         check("PostgreSQL", db is not None, "нет ответа" if db_compat.is_postgres() else "не настроен")
         check("Upstash Redis", pong == "PONG", "нет ответа" if dedup.USE_REDIS else "не настроен")
         if os.getenv("RENDER_EXTERNAL_URL"):
@@ -213,6 +213,8 @@ class Monitor:
             core.append("Публикации сегодня · нет данных")
         if accuracy and accuracy.get("accuracy_pct") is not None:
             core.append(f"Прогнозы за 7 дней · совпадений {accuracy['accuracy_pct']}% из {accuracy['total']}")
+        if accuracy and accuracy.get("excluded"):
+            core.append(f"Вне оценки за 7 дней · {accuracy['excluded']} из {accuracy['recorded']}")
         info = redis_info(memory)
         up_limit = (panels or {}).get("Upstash · лимиты", (None, {}))[1].get("db_memory_threshold")
         for label, used, limit, variable in (

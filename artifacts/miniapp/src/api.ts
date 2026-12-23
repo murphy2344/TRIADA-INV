@@ -120,6 +120,9 @@ export interface TrackRecordItem {
   ticker: string;
   subject: string;
   recommendation: string;
+  quality?: "review" | "expired" | "scored" | "pending";
+  quote_end?: string | null;
+  quote_identity?: string | null;
   price_at_post?: number | null;
   price_after?: number | null;
   pnl_percent?: number | null;
@@ -141,7 +144,8 @@ export interface TrackRecordItem {
 }
 
 export interface TrackRecordData {
-  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number; legacy?: number;
+  stats: { total: number; correct: number; accuracy_pct: number | null; avg_pnl: number; recorded: number; pending: number; legacy?: number; excluded?: number;
+    evidence?: { median_net: number | null; positive: number; n: number; stress: number | null; groups: {label: string; n: number; hit: number; net_count: number; net: number | null}[] };
     net_count?: number; avg_net_pct?: number | null; benchmark_count?: number; avg_excess_pct?: number | null;
     calibration?: { range: string; count: number; mean_confidence_pct: number; hit_rate_pct: number }[];
   };
