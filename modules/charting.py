@@ -776,21 +776,26 @@ def signal_entry(symbol, *, now=None):
     now = now or datetime.now(timezone.utc)
     if not symbol or symbol.endswith("=F"):
         # Continuous futures can change contracts between entry and exit.
+        logger.info("SIGNAL_ENTRY symbol=%s reason=unsupported", symbol)
         return None
     try:
         bars = _fetch_yfinance_history(symbol, period="1d", interval="1m", auto_adjust=False, require_identity=True)
         if bars is None or bars.empty or bars.index.tz is None:
+            logger.info("SIGNAL_ENTRY symbol=%s reason=missing_bars", symbol)
             return None
         closes = bars["Close"].dropna().sort_index()
         closes = closes[closes.index <= now - timedelta(minutes=1)]
         if closes.empty:
+            logger.info("SIGNAL_ENTRY symbol=%s reason=no_closed_bar", symbol)
             return None
         end = closes.index[-1].to_pydatetime().astimezone(timezone.utc) + timedelta(minutes=1)
         price = _valid_quote_price(closes.iloc[-1])
         if price is None or now - end > timedelta(minutes=5):
+            logger.info("SIGNAL_ENTRY symbol=%s reason=invalid_or_stale", symbol)
             return None
         identity = bars.attrs.get("quote_identity")
         if not identity or identity.split("/")[0].upper() != symbol:
+            logger.info("SIGNAL_ENTRY symbol=%s reason=identity_mismatch", symbol)
             return None
         return price, end.isoformat(), identity
     except Exception as exc:

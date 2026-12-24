@@ -87,6 +87,12 @@ def metric(rows, issues, history, now, name, used, limit=None, unit="", *, trend
     issues[name] = (level, text)
 
 
+def missing_settings():
+    keys = ("NEON_API_KEY", "UPSTASH_DATABASE_ID", "UPSTASH_EMAIL",
+            "UPSTASH_API_KEY", "RENDER_API_KEY", "RENDER_SERVICE_ID")
+    return [key for key in keys if not os.getenv(key, "").strip()]
+
+
 def memory_mib():
     try:
         return round(int((CG / "memory.current").read_text()) / MIB, 2)

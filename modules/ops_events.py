@@ -74,6 +74,21 @@ def delivery(ok):
 
 
 async def run_job(job_id, fn, *args, **kwargs):
+    from modules import runtime_budget as budget
+
+    async def execute():
+        try:
+            return await _profiled(job_id, fn, *args, **kwargs)
+        finally:
+            await budget.cleanup(job_id)
+
+    if job_id in budget.HEAVY:
+        async with budget.batch_lock():
+            return await execute()
+    return await execute()
+
+
+async def _profiled(job_id, fn, *args, **kwargs):
     import logging
     from modules.ops_resources import memory_mib
     start_memory = memory_mib()

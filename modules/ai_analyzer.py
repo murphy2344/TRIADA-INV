@@ -42,7 +42,7 @@ SECONDARY_GROQ_MODEL = os.getenv("TRIADA_AI_LAST_RESORT_MODEL", GROQ_FALLBACK_MO
 _PROVIDER_COOLDOWNS: dict[tuple[str, str], float] = {}
 _PROVIDER_COOLDOWN_LOCK = threading.Lock()
 # The two polling jobs can overlap. Bound paid work, do not queue blocked threads.
-_QUEUE_SLOTS = threading.BoundedSemaphore(2)
+_QUEUE_SLOTS = threading.BoundedSemaphore(1)
 
 
 def _provider_is_cooling_down(provider: str, model: str) -> bool:
@@ -403,18 +403,22 @@ def _analyze_groq(prompt: str, category: str, model: str, attempt: int) -> dict 
     usage = {}
     try:
         client = Groq(api_key=GROQ_API_KEY, max_retries=0, timeout=18)
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT + "\nKeep every field concise; return one compact JSON object only."},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.2,
-            # Give reasoning models enough completion budget to finish valid JSON.
-            # Avoid provider-side constrained-JSON failures seen with gpt-oss models;
-            # the response is still validated locally before it enters the pipeline.
-            max_tokens=2500,
-        )
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT + "\nKeep every field concise; return one compact JSON object only."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.2,
+                # Give reasoning models enough completion budget to finish valid JSON.
+                # Avoid provider-side constrained-JSON failures seen with gpt-oss models;
+                # the response is still validated locally before it enters the pipeline.
+                max_tokens=2500,
+            )
+        finally:
+            if hasattr(client, "close"):
+                client.close()
         raw_usage = getattr(response, "usage", None)
         if raw_usage:
             usage = {

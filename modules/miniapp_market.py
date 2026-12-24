@@ -34,6 +34,16 @@ def _payload_bytes(value, seen):
 
 
 _CACHE_LOCK = threading.Lock()
+
+
+def shrink_cache():
+    """Only evict rebuildable market responses, oldest first."""
+    with _CACHE_LOCK:
+        used = sum(entry[2] for entry in _CACHE.values())
+        while _CACHE and used > _CACHE_BUDGET // 4:
+            used -= _CACHE.pop(next(iter(_CACHE)))[2]
+
+
 _TICKER_RE = re.compile(r"^[A-Z0-9.^=-]{1,15}$")
 _PERIODS = set(miniapp_chart.INTERVALS)
 FUTURES_METADATA = {

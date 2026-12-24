@@ -110,6 +110,13 @@ def _review_with_gemini(
 
 
 def review(summary: str, recommendation: str, recommendation_text: str) -> dict | None:
+    # High-impact reviews run on a worker and should wait, never silently
+    # skip a second opinion just because a digest holds the inference slot.
+    with ai_analyzer._QUEUE_SLOTS:
+        return _review(summary, recommendation, recommendation_text)
+
+
+def _review(summary: str, recommendation: str, recommendation_text: str) -> dict | None:
     if not GEMINI_API_KEY and not GROQ_API_KEY:
         return None
     prompt = _prompt(summary, recommendation, recommendation_text)
@@ -144,15 +151,19 @@ def review(summary: str, recommendation: str, recommendation_text: str) -> dict 
             continue
         try:
             client = Groq(api_key=GROQ_API_KEY, max_retries=0, timeout=12)
-            response = client.chat.completions.create(
-                model=model,
-                messages=[
-                    {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.4,
-                max_tokens=512,
-            )
+            try:
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0.4,
+                    max_tokens=512,
+                )
+            finally:
+                if hasattr(client, "close"):
+                    client.close()
             message = response.choices[0].message
             raw_content = message.content
             if not isinstance(raw_content, str) or not raw_content.strip():
