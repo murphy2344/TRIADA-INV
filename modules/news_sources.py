@@ -34,7 +34,9 @@ def is_excluded_russian_market_story(item: dict) -> bool:
 RSS_TIMEOUT_SECONDS = 8
 RSS_FAILURE_COOLDOWN_SECONDS = 15 * 60
 RSS_MAX_COOLDOWN_SECONDS = 6 * 60 * 60
-RSS_MAX_WORKERS = 6
+RSS_MAX_WORKERS = 3
+RSS_MAX_BYTES = 2 * 1024 * 1024
+_parse_lock = threading.Lock()
 RSS_USER_AGENT = "TRIADA-INV/1.0 (+global financial news reader)"
 _feed_retry_after: dict[str, float] = {}
 _feed_failures: dict[str, int] = {}
@@ -102,6 +104,16 @@ def _published_at(entry) -> str:
     return ""
 
 
+def _feed_body(response):
+    body = bytearray()
+    chunks = response.iter_content(65536) if hasattr(type(response), "iter_content") else (response.content,)
+    for chunk in chunks:
+        if len(body) + len(chunk) > RSS_MAX_BYTES:
+            raise ValueError("RSS payload exceeds limit")
+        body.extend(chunk)
+    return bytes(body)
+
+
 def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
     now = time.monotonic()
     host = urlparse(feed_url).netloc.lower()
@@ -110,16 +122,19 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
             return [dict(item) for item in _feed_items_cache.get(source, [])[:limit_per_feed]]
         headers = {"User-Agent": RSS_USER_AGENT, **_feed_cache_headers.get(source, {})}
 
+    response = None
     try:
         with _state_lock:
             _feed_attempts[source] = _feed_attempts.get(source, 0) + 1
-        response = requests.get(feed_url, timeout=(3, RSS_TIMEOUT_SECONDS), headers=headers)
+        response = requests.get(feed_url, stream=True, timeout=(3, RSS_TIMEOUT_SECONDS), headers=headers)
         monetary_only = (response.status_code == 404 and
                          feed_url == "https://www.federalreserve.gov/feeds/press_all.xml")
         if monetary_only:
             # Official narrower feed. Never send the main feed's validators
             # or fall back on throttling or access denial.
-            response = requests.get("https://www.federalreserve.gov/feeds/press_monetary.xml",
+            if hasattr(response, "close"):
+                response.close()
+            response = requests.get("https://www.federalreserve.gov/feeds/press_monetary.xml", stream=True,
                                     timeout=(3, RSS_TIMEOUT_SECONDS), headers={"User-Agent": RSS_USER_AGENT})
         if response.status_code == 304:
             logger.debug("RSS_NOT_MODIFIED source=%s", source)
@@ -143,32 +158,35 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
                 _host_retry_after[host] = time.monotonic() + cooldown
             raise requests.HTTPError("HTTP 429 rate limited", response=response)
         response.raise_for_status()
-        parsed = feedparser.parse(response.content)
-        if getattr(parsed, "bozo", False) and not parsed.entries:
-            raise ValueError(f"RSS parse error: {getattr(parsed, 'bozo_exception', 'unknown')}")
+        body = _feed_body(response)
+        with _parse_lock:
+            parsed = feedparser.parse(body)
+            if getattr(parsed, "bozo", False) and not parsed.entries:
+                raise ValueError(f"RSS parse error: {getattr(parsed, 'bozo_exception', 'unknown')}")
 
-        cache_headers = {}
-        if response.headers.get("ETag"):
-            cache_headers["If-None-Match"] = response.headers["ETag"]
-        if response.headers.get("Last-Modified"):
-            cache_headers["If-Modified-Since"] = response.headers["Last-Modified"]
+            cache_headers = {}
+            if response.headers.get("ETag"):
+                cache_headers["If-None-Match"] = response.headers["ETag"]
+            if response.headers.get("Last-Modified"):
+                cache_headers["If-Modified-Since"] = response.headers["Last-Modified"]
 
-        items = []
-        for entry in parsed.entries[:limit_per_feed]:
-            title = (entry.get("title") or "").strip()
-            url = (entry.get("link") or "").strip()
-            if not title or not url:
-                continue
-            items.append({
-                "id": _make_id(url, title),
-                "title": title,
-                "source": source,
-                "url": url,
-                "summary": (entry.get("summary") or entry.get("description") or "")[:1200],
-                "rss_image": _extract_rss_image(entry),
-                "published_at": _published_at(entry),
-                "source_domain": host,
-            })
+            items = []
+            for entry in parsed.entries[:limit_per_feed]:
+                title = (entry.get("title") or "").strip()
+                url = (entry.get("link") or "").strip()
+                if not title or not url:
+                    continue
+                items.append({
+                    "id": _make_id(url, title),
+                    "title": title,
+                    "source": source,
+                    "url": url,
+                    "summary": (entry.get("summary") or entry.get("description") or "")[:1200],
+                    "rss_image": _extract_rss_image(entry),
+                    "published_at": _published_at(entry),
+                    "source_domain": host,
+                })
+            del parsed, body
         if not items:
             raise ValueError("No usable articles in RSS response")
         if monetary_only:
@@ -213,7 +231,9 @@ def _fetch_one(source: str, feed_url: str, limit_per_feed: int) -> list[dict]:
         if cached:
             logger.info("RSS_STALE_CACHE_USED source=%s items=%d", source, len(cached[:limit_per_feed]))
         return cached[:limit_per_feed]
-
+    finally:
+        if hasattr(response, "close"):
+            response.close()
 
 
 def _fetch_finnhub_general_news():

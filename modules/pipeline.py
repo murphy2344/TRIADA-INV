@@ -515,7 +515,7 @@ async def _run_edition(bot, kind, admin_id=None):
         header, body = formatter.fmt_hourly_header(now), formatter.fmt_hourly_body(analyses)
     elif kind == "WEEKLY":
         header, body = formatter.fmt_weekly(
-            analyses, await _get_fear_greed(), await storage.get_accuracy_stats(days=7, fixed_horizon=True, verified_only=True))
+            analyses, await _get_fear_greed(), await storage.get_accuracy_stats(days=7, fixed_horizon=True, verified_only=True, details=False))
     elif kind == "MONTHLY":
         header, body = formatter.fmt_monthly(analyses)
     elif kind == "MORNING":

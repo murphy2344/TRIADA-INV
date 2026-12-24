@@ -374,7 +374,7 @@ async def update_recommendation_result(
 
 
 @failover.operation("recommendations", write=False)
-async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False, verified_only: bool = False) -> dict:
+async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False, verified_only: bool = False, details: bool = True) -> dict:
     """% попаданий рекомендаций за последние N дней — для weekly recap и /status."""
     horizon_filter = f"AND {SCORED} " if verified_only else ("AND evaluated_at IS NOT NULL " if fixed_horizon else "")
     async with db_compat.connect(DB_PATH) as db:
@@ -391,14 +391,15 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False, veri
             async with db.execute(
                 "SELECT COUNT(*), "
                 "SUM(CASE WHEN checked = 0 THEN 1 ELSE 0 END), "
-                f"SUM(CASE WHEN checked = 0 AND {VERIFIED} AND posted_at >= datetime('now', ? || ' days') THEN 1 ELSE 0 END) "
+                f"SUM(CASE WHEN checked = 0 AND {VERIFIED} AND posted_at >= datetime('now', ? || ' days') THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN price_at_post IS NULL THEN 1 ELSE 0 END) "
                 "FROM recommendations WHERE posted_at >= datetime('now', ? || ' days')",
                 ("-12", f"-{days}"),
             ) as all_cursor:
                 all_row = await all_cursor.fetchone()
             pending = (all_row[2] if verified_only else all_row[1]) or 0
-            diagnostics = {}
-            if verified_only:
+            diagnostics = {"missing_entry": all_row[3] or 0}
+            if verified_only and details:
                 from modules.track_record import evidence
                 async with db.execute(
                     "SELECT recommendation, horizon_hours, correct, net_pnl_percent FROM recommendations "
@@ -407,7 +408,7 @@ async def get_accuracy_stats(days: int = 7, *, fixed_horizon: bool = False, veri
                 ) as sample:
                     diagnostics["evidence"] = evidence(await sample.fetchall())
             calibration = []
-            if fixed_horizon:
+            if fixed_horizon and details:
                 async with db.execute(
                     "SELECT CASE WHEN confidence < 0.5 THEN 0 WHEN confidence < 0.7 THEN 1 "
                     "WHEN confidence < 0.9 THEN 2 ELSE 3 END AS bucket, COUNT(*), AVG(confidence), AVG(CAST(correct AS REAL)) "
